@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#050308" />
+  <title>Galaxy Christmas Tree · 星河粒子圣诞树</title>
+</head>
+<body class="intro-pending">
+  <canvas id="scene" aria-label="3D 星河粒子圣诞树交互画布" tabindex="0"></canvas>
+
+  <h1
+    id="greeting"
+    class="greeting"
+    title="点击编辑祝福语（Enter 确认）"
+    aria-label="圣诞祝福语，点击可修改"
+  >Merry Christmas</h1>
+
+  <div class="toolbar" role="toolbar" aria-label="圣诞树控制栏">
+    <button id="btn-rotate" class="tool-btn icon-btn" title="暂停/继续旋转 (Space)" aria-label="暂停自动旋转">❚❚</button>
+    <button id="btn-replay" class="tool-btn icon-btn" title="重播开场动画 (I)" aria-label="重播开场动画">✦</button>
+    <button id="btn-mode" class="tool-btn" title="切换圣诞树与星云散开 (X)" aria-label="切换树形或星云模式">
+      <span id="mode-label">星云散开</span>
+    </button>
+
+    <div class="divider" aria-hidden="true"></div>
+
+    <div id="theme-group" class="theme-group" role="group" aria-label="主题配色切换"></div>
+
+    <div class="divider" aria-hidden="true"></div>
+
+    <label class="quality-wrap" for="select-quality">
+      <span class="quality-title">画质</span>
+      <select id="select-quality" aria-label="渲染画质">
+        <option value="low">流畅</option>
+        <option value="medium" selected>标准</option>
+        <option value="high">精细</option>
+      </select>
+    </label>
+
+    <button id="btn-cam" class="tool-btn cam-btn" title="开启摄像头手势交互" aria-label="开启或关闭手势控制">
+      <span class="cam-dot" aria-hidden="true"></span>
+      <span>手势</span>
+    </button>
+    <button id="btn-photos" class="tool-btn" title="管理交互照片挂件 (G)" aria-label="管理照片挂件">
+      <span>照片</span>
+      <span id="photo-badge" class="photo-badge hidden">0</span>
+    </button>
+    <button id="btn-blessing" class="tool-btn" title="编辑开场结束后的祝福文字" aria-label="编辑祝福文字">祝福</button>
+
+    <button id="btn-shot" class="tool-btn" title="保存高清截图 (S)" aria-label="保存 PNG 截图">截图</button>
+    <button id="btn-reset" class="tool-btn" title="重置视角 (R)" aria-label="重置相机视角">重置</button>
+    <button id="btn-full" class="tool-btn" title="切换全屏 (F)" aria-label="切换全屏">全屏</button>
+  </div>
+
+  <div id="intro-poetry" class="intro-poetry hidden" aria-hidden="true">
+    <div id="poetry-letter" class="poetry-letter" title="点击编辑祝福文字">
+      <div id="poetry-to" class="poetry-to"></div>
+      <div id="poetry-lines" class="poetry-lines"></div>
+    </div>
+  </div>
+
+  <div id="hand-reticle" class="hand-reticle hidden" aria-hidden="true"></div>
+
+  <aside id="cam-hud" class="cam-hud hidden" aria-live="polite">
+    <div class="cam-hud-header">
+      <span class="cam-hud-title">手势交互</span>
+      <div class="cam-hud-actions">
+        <button id="btn-cam-collapse" class="cam-close cam-collapse-btn" title="收起或展开摄像头画面" aria-label="收起摄像头画面">收起</button>
+        <button id="btn-cam-close" class="cam-close" title="关闭摄像头" aria-label="关闭摄像头">×</button>
+      </div>
+    </div>
+    <div class="cam-preview-wrap">
+      <video id="webcam-video" playsinline muted></video>
+      <canvas id="webcam-canvas" width="208" height="156"></canvas>
+    </div>
+    <div id="gesture-badge" class="gesture-badge">准备中…</div>
+    <div id="cam-error" class="cam-error hidden"></div>
+    <div class="gesture-legend">
+      <span>✊ 聚树</span>
+      <span>🖐 星云</span>
+      <span>🤏 抓照/星光</span>
+      <span>👋 旋转/远近缩放</span>
+    </div>
+  </aside>
+
+  <input id="photo-input" type="file" accept="image/*" multiple class="hidden" />
+
+  <div id="photo-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title">
+    <div class="photo-modal-card">
+      <div class="photo-modal-header">
+        <strong id="photo-modal-title">星河照片挂件</strong>
+        <button id="btn-photo-close" class="cam-close" aria-label="关闭照片管理">×</button>
+      </div>
+      <div class="photo-modal-actions">
+        <button id="btn-photo-upload" class="tool-btn active">上传照片</button>
+        <button id="btn-photo-sample" class="tool-btn">示例贺卡</button>
+        <button id="btn-photo-toggle" class="tool-btn">隐藏挂件</button>
+        <button id="btn-photo-clear" class="tool-btn">清空</button>
+      </div>
+      <div id="photo-grid" class="photo-grid"></div>
+      <p class="photo-modal-tip">圣诞树形态保持纯净不显示照片 · 张掌或切换「星云散开」后照片浮现，点击或捏合可放大观赏</p>
+    </div>
+  </div>
+
+  <div id="blessing-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="blessing-modal-title">
+    <div class="photo-modal-card">
+      <div class="photo-modal-header">
+        <strong id="blessing-modal-title">编辑冬日祝福</strong>
+        <button id="btn-blessing-close" class="cam-close" aria-label="关闭祝福编辑">×</button>
+      </div>
+      <label class="blessing-field">
+        <span>称呼 / 抬头</span>
+        <input id="input-blessing-to" class="blessing-input" type="text" maxlength="40" placeholder="例如：TO: 亲爱的你" />
+      </label>
+      <label class="blessing-field">
+        <span>祝福正文（每行一句）</span>
+        <textarea id="input-blessing-body" class="blessing-textarea" rows="6" placeholder="每行输入一句祝福语…"></textarea>
+      </label>
+      <div class="photo-modal-actions">
+        <button id="btn-blessing-save" class="tool-btn active">保存并预览</button>
+        <button id="btn-blessing-reset" class="tool-btn">恢复默认</button>
+        <button id="btn-blessing-cancel" class="tool-btn">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="hint" class="hint">拖拽旋转 · 滚轮缩放 · 点击撒星光/照片 · G 抓照片 · Space 暂停 · X 星云 · S 截图</div>
+  <div id="status" class="status">正在点亮星河…</div>
+  <div class="brand-mark" aria-hidden="true">✧ Galaxy Christmas Tree ✧</div>
+
+  <div id="webgl-error" class="error-overlay hidden">
+    <strong>无法启动 3D 星河场景</strong>
+    <p id="webgl-error-text">请使用支持 WebGL2 的最新版 Chrome、Edge、Safari 或 Firefox，并开启硬件加速。</p>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

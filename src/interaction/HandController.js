@@ -1,0 +1,421 @@
+import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+const HAND_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
+
+const LOCAL_WASM_DIR = './mediapipe/wasm';
+const CDN_WASM_DIR = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
+const LOCAL_MODEL_URL = './mediapipe/hand_landmarker.task';
+const CDN_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+export class HandController {
+  constructor(options = {}) {
+    this.video = options.video;
+    this.previewCanvas = options.previewCanvas;
+    this.previewCtx = this.previewCanvas?.getContext('2d') || null;
+    this.onStateChange = options.onStateChange || (() => {});
+    this.onGestureLabel = options.onGestureLabel || (() => {});
+    this.onModeCommand = options.onModeCommand || (() => {});
+    this.onPinchSpark = options.onPinchSpark || (() => {});
+    this.onPinchGrab = options.onPinchGrab || (() => {});
+    this.onPinchRelease = options.onPinchRelease || (() => {});
+    this.hasPhotos = options.hasPhotos || (() => false);
+    this.onFrame = options.onFrame || (() => {});
+
+    this.handLandmarker = null;
+    this.stream = null;
+    this.enabled = false;
+    this.loading = false;
+    this.rafId = 0;
+    this.lastVideoTime = -1;
+    this.lastDetectTs = 0;
+    this.lastFrameTs = 0;
+
+    // 防抖与手势状态
+    this.pendingMode = null;
+    this.pendingSince = 0;
+    this.lastPinchBurstTs = 0;
+    this.isPinching = false;
+    this.pinchReleaseSince = 0;
+    this.smoothedPalmSpan = null;
+    this.hadSkeleton = false;
+    this.lastLabelText = '';
+    this.lastLabelDetected = null;
+
+    this.handState = {
+      detected: false,
+      x: 0,
+      y: 0,
+      pointerX: 0.5,
+      pointerY: 0.5,
+      ndcX: 0,
+      ndcY: 0,
+      pinching: false,
+      zoomFactor: null,
+    };
+
+    this.mobile =
+      window.matchMedia('(pointer: coarse)').matches ||
+      Math.min(window.innerWidth, window.innerHeight) < 650;
+    this.adaptiveInterval = this.mobile ? 110 : 85;
+  }
+
+  async toggle() {
+    if (this.loading) return this.enabled;
+    if (this.enabled) {
+      this.stop();
+      return false;
+    }
+    await this.start();
+    return this.enabled;
+  }
+
+  async start() {
+    if (this.enabled || this.loading) return;
+    this.loading = true;
+    this.onStateChange({ active: false, loading: true, message: '请求摄像头权限…' });
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('当前浏览器或非 HTTPS/Localhost 环境不支持摄像头调用');
+      }
+
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 256, max: 320 },
+          height: { ideal: 192, max: 240 },
+          frameRate: { ideal: 15, max: 20 },
+          facingMode: 'user',
+        },
+        audio: false,
+      });
+
+      this.video.srcObject = this.stream;
+      await this.video.play();
+
+      if (!this.handLandmarker) {
+        this.onStateChange({ active: false, loading: true, message: '加载手势模型中…' });
+        this.handLandmarker = await this._createLandmarker();
+      }
+
+      this.enabled = true;
+      this.loading = false;
+      this.lastVideoTime = -1;
+      this.lastFrameTs = performance.now();
+      this.onStateChange({ active: true, loading: false, message: '摄像头已开启' });
+      this._emitLabel('等待手势…', false);
+      this._loop();
+    } catch (err) {
+      this.stop();
+      this.loading = false;
+      const msg = this._friendlyError(err);
+      this.onStateChange({ active: false, loading: false, error: msg });
+    }
+  }
+
+  async _createLandmarker() {
+    let vision;
+    try {
+      vision = await FilesetResolver.forVisionTasks(LOCAL_WASM_DIR);
+    } catch {
+      vision = await FilesetResolver.forVisionTasks(CDN_WASM_DIR);
+    }
+
+    let modelPath = CDN_MODEL_URL;
+    try {
+      const head = await fetch(LOCAL_MODEL_URL, { method: 'HEAD' });
+      if (head.ok) modelPath = LOCAL_MODEL_URL;
+    } catch {
+      // 回退远程官方模型
+    }
+
+    const makeOpts = (delegate) => ({
+      baseOptions: {
+        modelAssetPath: modelPath,
+        delegate,
+      },
+      runningMode: 'VIDEO',
+      numHands: 1,
+      minHandDetectionConfidence: 0.55,
+      minHandPresenceConfidence: 0.55,
+      minTrackingConfidence: 0.55,
+    });
+
+    try {
+      return await HandLandmarker.createFromOptions(vision, makeOpts('GPU'));
+    } catch {
+      return await HandLandmarker.createFromOptions(vision, makeOpts('CPU'));
+    }
+  }
+
+  _friendlyError(err) {
+    const name = err?.name || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return '未获得摄像头权限，请在浏览器地址栏允许访问后重试。';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return '未检测到可用摄像头设备，仍可直接使用鼠标/触控交互。';
+    }
+    if (name === 'NotReadableError') {
+      return '摄像头正被其他程序占用，请关闭占用后重试。';
+    }
+    return err?.message || '无法启动手势识别，请检查网络或浏览器权限。';
+  }
+
+  _emitLabel(text, detected) {
+    if (text === this.lastLabelText && detected === this.lastLabelDetected) return;
+    this.lastLabelText = text;
+    this.lastLabelDetected = detected;
+    this.onGestureLabel(text, detected);
+  }
+
+  _loop() {
+    if (!this.enabled) return;
+    this.rafId = requestAnimationFrame(() => this._loop());
+
+    const now = performance.now();
+    const dt = this.lastFrameTs ? Math.min((now - this.lastFrameTs) / 1000, 0.08) : 0.016;
+    this.lastFrameTs = now;
+
+    if (
+      this.video.readyState >= 2 &&
+      this.handLandmarker &&
+      this.video.currentTime !== this.lastVideoTime &&
+      now - this.lastDetectTs >= this.adaptiveInterval
+    ) {
+      this.lastDetectTs = now;
+      this.lastVideoTime = this.video.currentTime;
+      try {
+        const t0 = performance.now();
+        const res = this.handLandmarker.detectForVideo(this.video, now);
+        const inferMs = performance.now() - t0;
+        const baseInterval = this.mobile ? 110 : 85;
+        this.adaptiveInterval = Math.min(180, Math.max(baseInterval, inferMs * 3.2));
+
+        const landmarks = res?.landmarks?.[0] || null;
+        this._processLandmarks(landmarks, now);
+        this._drawSkeleton(landmarks);
+      } catch (e) {
+        console.warn('Hand detection error:', e);
+      }
+    }
+
+    if (this.handState.detected) {
+      this.onFrame(this.handState, dt);
+    }
+  }
+
+  _processLandmarks(lm, now) {
+    if (!lm) {
+      this.handState.detected = false;
+      this.handState.pinching = false;
+      this.handState.zoomFactor = null;
+      this.smoothedPalmSpan = null;
+      this.pendingMode = null;
+      this.isPinching = false;
+      this.pinchReleaseSince = 0;
+      this._emitLabel('未检测到手掌', false);
+      return;
+    }
+
+    // 视频为镜像预览，lm[9].x 翻转后更符合直觉：手向右移 -> x 为正
+    const rawX = (0.5 - lm[9].x) * 2;
+    const rawY = (lm[9].y - 0.5) * 2;
+    const wasDetected = this.handState.detected;
+    if (!wasDetected) {
+      this.handState.x = rawX;
+      this.handState.y = rawY;
+    } else {
+      this.handState.x += (rawX - this.handState.x) * 0.42;
+      this.handState.y += (rawY - this.handState.y) * 0.42;
+    }
+    this.handState.detected = true;
+
+    const wrist = lm[0];
+    const palmSize = Math.max(0.05, Math.hypot(lm[9].x - wrist.x, lm[9].y - wrist.y));
+    const tips = [8, 12, 16, 20];
+    let sumDist = 0;
+    for (const idx of tips) {
+      sumDist += Math.hypot(lm[idx].x - wrist.x, lm[idx].y - wrist.y);
+    }
+    const openScore = sumDist / (4 * palmSize);
+    const pinchRatio = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / palmSize;
+
+    // 捏合准星坐标：取拇指与食指中点，映射到全屏 [0..1]；接近/正在捏合时锁定防抖
+    const midX = (lm[4].x + lm[8].x) * 0.5;
+    const midY = (lm[4].y + lm[8].y) * 0.5;
+    const rawPx = Math.max(0, Math.min(1, (1 - midX - 0.10) / 0.80));
+    const rawPy = Math.max(0, Math.min(1, (midY - 0.10) / 0.80));
+    if (!wasDetected) {
+      this.handState.pointerX = rawPx;
+      this.handState.pointerY = rawPy;
+    } else if (pinchRatio >= 0.44) {
+      this.handState.pointerX += (rawPx - this.handState.pointerX) * 0.40;
+      this.handState.pointerY += (rawPy - this.handState.pointerY) * 0.40;
+    }
+    this.handState.ndcX = this.handState.pointerX * 2 - 1;
+    this.handState.ndcY = 1 - this.handState.pointerY * 2;
+    this.handState.pinching = pinchRatio < 0.36;
+
+    // 计算不受握拳/张掌/捏合影响的手掌刚性骨架尺寸，估算手距离摄像头的远近
+    const aspect =
+      this.video?.videoWidth && this.video?.videoHeight
+        ? this.video.videoWidth / this.video.videoHeight
+        : 4 / 3;
+    const palmLen = Math.hypot((lm[9].x - wrist.x) * aspect, lm[9].y - wrist.y);
+    const palmWidth = Math.hypot((lm[5].x - lm[17].x) * aspect, lm[5].y - lm[17].y);
+    const rawSpan = Math.max(palmLen, palmWidth * 1.15);
+
+    if (this.smoothedPalmSpan === null) {
+      this.smoothedPalmSpan = rawSpan;
+    } else if (Math.abs(rawSpan - this.smoothedPalmSpan) > 0.008) {
+      this.smoothedPalmSpan += (rawSpan - this.smoothedPalmSpan) * 0.22;
+    }
+    this.handState.zoomFactor = Math.max(
+      0,
+      Math.min(1, (this.smoothedPalmSpan - 0.12) / (0.40 - 0.12))
+    );
+
+    let label = '移手旋转 · 远近缩放';
+
+    if (pinchRatio < 0.36) {
+      this.pinchReleaseSince = 0;
+      const ndcX = this.handState.ndcX;
+      const ndcY = this.handState.ndcY;
+      if (this.hasPhotos()) {
+        label = '捏合 · 聚焦照片';
+        if (!this.isPinching) {
+          this.isPinching = true;
+          this.onPinchGrab(ndcX, ndcY);
+        }
+      } else {
+        label = '捏合 · 撒落星光';
+        if (now - this.lastPinchBurstTs > 650) {
+          this.lastPinchBurstTs = now;
+          this.onPinchSpark(ndcX, ndcY);
+        }
+      }
+      this.pendingMode = null;
+    } else {
+      if (this.isPinching) {
+        if (pinchRatio > 0.56) {
+          if (!this.pinchReleaseSince) this.pinchReleaseSince = now;
+          else if (now - this.pinchReleaseSince >= 180) {
+            this.isPinching = false;
+            this.pinchReleaseSince = 0;
+            this.onPinchRelease();
+          }
+        } else {
+          this.pinchReleaseSince = 0;
+        }
+      }
+
+      if (openScore > 1.72) {
+        label = '张掌 · 星云散开';
+        this.isPinching = false;
+        this._debounceMode('SCATTER', now);
+      } else if (openScore < 1.18) {
+        label = '握拳 · 聚合成树';
+        this.isPinching = false;
+        this._debounceMode('TREE', now);
+      } else {
+        this.pendingMode = null;
+      }
+    }
+
+    this._emitLabel(label, true);
+  }
+
+  _debounceMode(targetMode, now) {
+    if (this.pendingMode !== targetMode) {
+      this.pendingMode = targetMode;
+      this.pendingSince = now;
+      return;
+    }
+    if (now - this.pendingSince >= 220) {
+      this.onModeCommand(targetMode);
+      this.pendingSince = now + 900; // 避免重复触发
+    }
+  }
+
+  _drawSkeleton(lm) {
+    const c = this.previewCanvas;
+    const ctx = this.previewCtx;
+    if (!c || !ctx) return;
+
+    if (!lm) {
+      if (this.hadSkeleton) {
+        ctx.clearRect(0, 0, c.width, c.height);
+        this.hadSkeleton = false;
+      }
+      return;
+    }
+
+    ctx.clearRect(0, 0, c.width, c.height);
+    // 镜像映射手部关键点骨架（视频已通过 CSS scaleX(-1) 零拷贝展示）
+    ctx.strokeStyle = 'rgba(249, 221, 160, 0.88)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (const [a, b] of HAND_CONNECTIONS) {
+      const ax = (1 - lm[a].x) * c.width;
+      const ay = lm[a].y * c.height;
+      const bx = (1 - lm[b].x) * c.width;
+      const by = lm[b].y * c.height;
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
+
+    for (let i = 0; i < lm.length; i++) {
+      const x = (1 - lm[i].x) * c.width;
+      const y = lm[i].y * c.height;
+      ctx.fillStyle = i === 4 || i === 8 ? '#ff9ee2' : '#fff6dc';
+      ctx.beginPath();
+      ctx.arc(x, y, i === 4 || i === 8 ? 3 : 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    this.hadSkeleton = true;
+  }
+
+  stop() {
+    this.enabled = false;
+    cancelAnimationFrame(this.rafId);
+    this.handState.detected = false;
+    this.handState.pinching = false;
+    this.handState.zoomFactor = null;
+    this.smoothedPalmSpan = null;
+    this.isPinching = false;
+    this.pinchReleaseSince = 0;
+    this.hadSkeleton = false;
+    this.lastLabelText = '';
+    this.lastLabelDetected = null;
+    this.adaptiveInterval = this.mobile ? 110 : 85;
+
+    if (this.stream) {
+      for (const track of this.stream.getTracks()) {
+        track.stop();
+      }
+      this.stream = null;
+    }
+    if (this.video) {
+      this.video.srcObject = null;
+    }
+    if (this.previewCanvas && this.previewCtx) {
+      this.previewCtx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
+    }
+    this.onStateChange({ active: false, loading: false, message: '摄像头已关闭' });
+  }
+
+  dispose() {
+    this.stop();
+    this.handLandmarker?.close?.();
+    this.handLandmarker = null;
+  }
+}

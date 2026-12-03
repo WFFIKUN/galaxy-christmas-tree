@@ -1,0 +1,869 @@
+import * as THREE from 'three';
+import { THEMES, QUALITY_PRESETS } from '../config/themes.js';
+import { TreeParticles } from './TreeParticles.js';
+import { RibbonMesh } from './RibbonMesh.js';
+import { SparkBurst } from './SparkBurst.js';
+import { PhotoWall } from './PhotoWall.js';
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+const QUAD_VS = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+const EXTRACT_FS = /* glsl */ `
+uniform sampler2D u_scene;
+uniform float u_threshold;
+varying vec2 vUv;
+
+void main() {
+  vec3 c = texture2D(u_scene, vUv).rgb;
+  gl_FragColor = vec4(max(c - vec3(u_threshold), vec3(0.0)), 1.0);
+}
+`;
+
+const BLUR_FS = /* glsl */ `
+uniform sampler2D u_tex;
+uniform vec2 u_step;
+varying vec2 vUv;
+
+void main() {
+  vec3 c = texture2D(u_tex, vUv).rgb * 0.2270270;
+  c += texture2D(u_tex, vUv + u_step * 1.3846154).rgb * 0.3162162;
+  c += texture2D(u_tex, vUv - u_step * 1.3846154).rgb * 0.3162162;
+  c += texture2D(u_tex, vUv + u_step * 3.2307692).rgb * 0.0702703;
+  c += texture2D(u_tex, vUv - u_step * 3.2307692).rgb * 0.0702703;
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
+
+const COMPOSITE_FS = /* glsl */ `
+uniform sampler2D u_scene;
+uniform sampler2D u_bloom;
+uniform float u_bloomStrength;
+uniform float u_exposure;
+uniform float u_aspect;
+uniform vec3 u_skyBase;
+uniform vec3 u_skyGlow;
+uniform vec3 u_floorHaze;
+varying vec2 vUv;
+
+void main() {
+  vec3 hdr = texture2D(u_scene, vUv).rgb
+           + texture2D(u_bloom, vUv).rgb * u_bloomStrength;
+  vec3 color = vec3(1.0) - exp(-max(hdr, vec3(0.0)) * u_exposure);
+  color = pow(color, vec3(1.04));
+
+  vec2 uv = (vUv - 0.5) * vec2(u_aspect, 1.0);
+  vec3 sky = u_skyBase + u_skyGlow * exp(-dot(uv, uv) * 1.3);
+  vec2 floorCloud = uv - vec2(0.0, -0.34);
+  float haze = exp(-((floorCloud.x * floorCloud.x) / 0.21 + (floorCloud.y * floorCloud.y) / 0.045));
+  sky += u_floorHaze * haze;
+
+  float vig = 1.0 - 0.24 * smoothstep(0.28, 1.32, length(uv));
+  gl_FragColor = vec4((color + sky) * vig, 1.0);
+}
+`;
+
+export class Experience {
+  constructor(canvas, options = {}) {
+    this.canvas = canvas;
+    this.onStatus = options.onStatus || (() => {});
+    this.onError = options.onError || (() => {});
+    this.onSpark = options.onSpark || (() => {});
+    this.onIntroStart = options.onIntroStart || (() => {});
+    this.onIntroReveal = options.onIntroReveal || (() => {});
+    this.onIntroComplete = options.onIntroComplete || (() => {});
+    this.onFocusChange = options.onFocusChange || (() => {});
+    this.onReticleUpdate = options.onReticleUpdate || (() => {});
+
+    this.mobile =
+      window.matchMedia('(pointer: coarse)').matches ||
+      Math.min(window.innerWidth, window.innerHeight) < 650;
+
+    this.quality = 'medium';
+    this.themeId = 'pinkGold';
+    this.targetTheme = THEMES[this.themeId];
+
+    this.lerpState = {
+      palette: this.targetTheme.palette.map((c) => new THREE.Vector3(...c)),
+      starBody: new THREE.Vector3(...this.targetTheme.starBody),
+      starCore: new THREE.Vector3(...this.targetTheme.starCore),
+      skyBase: new THREE.Vector3(...this.targetTheme.skyBase),
+      skyGlow: new THREE.Vector3(...this.targetTheme.skyGlow),
+      floorHaze: new THREE.Vector3(...this.targetTheme.floorHaze),
+      ribbonColor: new THREE.Vector3(...this.targetTheme.ribbonColor),
+    };
+
+    this.mode = 'TREE';
+    this.modeBeforeFocus = 'TREE';
+    this.focusedPhotoId = null;
+    this.hoveredPhotoId = null;
+    this.scatterFactor = 0;
+    this.autoRotate = true;
+
+    this.introDuration = 3.6;
+    this.introElapsed = 0;
+    this.introProgress = 0;
+    this.introStarBurstDone = false;
+    this.introUiRevealed = false;
+    this.introCompleted = false;
+
+    const baseDist = this._defaultDistance();
+    this.yaw = -Math.PI * 0.85;
+    this.pitch = 0.20;
+    this.distance = baseDist * 1.22;
+    this.targetYaw = -Math.PI / 2;
+    this.targetPitch = 0.36;
+    this.targetDistance = baseDist;
+    this.lastPortrait = this._isPortraitPhone();
+
+    this.elapsed = 0;
+    this.lastTs = 0;
+    this.active = true;
+    this.rafId = 0;
+    this.renderW = 0;
+    this.renderH = 0;
+
+    // FPS 统计
+    this.fpsFrames = 0;
+    this.fpsWindowStart = performance.now();
+    this.currentFps = 0;
+
+    this.dragging = new Map();
+    this.lastPinchDist = 0;
+    this.pointerDownMeta = null;
+
+    this._tmpVec = new THREE.Vector3();
+    this._crownVec = new THREE.Vector3(0, 9.93, 0);
+    this._raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
+    this._hitPlane = new THREE.Plane();
+    this._hitPoint = new THREE.Vector3();
+    this._camDir = new THREE.Vector3();
+
+    this._initRenderer();
+    this._initScene();
+    this._initPostprocessing();
+    this._bindEvents();
+    this.setQuality(this.quality);
+    this._resize();
+    this._startLoop();
+  }
+
+  _isPortraitPhone() {
+    return this.mobile && window.innerHeight > window.innerWidth * 1.1;
+  }
+
+  _defaultDistance() {
+    return this._isPortraitPhone() ? 22.0 : 23.0;
+  }
+
+  _initRenderer() {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: false,
+      alpha: false,
+      depth: true,
+      stencil: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
+    });
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.autoClear = false;
+  }
+
+  _initScene() {
+    this.scene = new THREE.Scene();
+    this.photoScene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(47, 1, 0.1, 180);
+
+    this.treeParticles = new TreeParticles(this.targetTheme);
+    this.ribbonMesh = new RibbonMesh(this.targetTheme);
+    this.sparkBurst = new SparkBurst();
+    this.photoWall = new PhotoWall(this.renderer);
+
+    this.scene.add(this.treeParticles.group);
+    this.scene.add(this.ribbonMesh.mesh);
+    this.scene.add(this.sparkBurst.points);
+    this.photoScene.add(this.photoWall.group);
+  }
+
+  _initPostprocessing() {
+    this.postScene = new THREE.Scene();
+    this.postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    this.extractMat = new THREE.ShaderMaterial({
+      uniforms: {
+        u_scene: { value: null },
+        u_threshold: { value: 0.56 },
+      },
+      vertexShader: QUAD_VS,
+      fragmentShader: EXTRACT_FS,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    this.blurMat = new THREE.ShaderMaterial({
+      uniforms: {
+        u_tex: { value: null },
+        u_step: { value: new THREE.Vector2(0.002, 0) },
+      },
+      vertexShader: QUAD_VS,
+      fragmentShader: BLUR_FS,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    this.compositeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        u_scene: { value: null },
+        u_bloom: { value: null },
+        u_bloomStrength: { value: 0.44 },
+        u_exposure: { value: 0.92 },
+        u_aspect: { value: 1.0 },
+        u_skyBase: { value: new THREE.Vector3(...this.targetTheme.skyBase) },
+        u_skyGlow: { value: new THREE.Vector3(...this.targetTheme.skyGlow) },
+        u_floorHaze: { value: new THREE.Vector3(...this.targetTheme.floorHaze) },
+      },
+      vertexShader: QUAD_VS,
+      fragmentShader: COMPOSITE_FS,
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    this.quadMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.compositeMat);
+    this.quadMesh.frustumCulled = false;
+    this.postScene.add(this.quadMesh);
+
+    this.mainTarget = null;
+    this.bloomA = null;
+    this.bloomB = null;
+    this.bloomReady = false;
+  }
+
+  _makeRenderTarget(w, h, useHalf) {
+    return new THREE.WebGLRenderTarget(w, h, {
+      type: useHalf ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+  }
+
+  _rebuildTargets(w, h) {
+    this.mainTarget?.dispose();
+    this.bloomA?.dispose();
+    this.bloomB?.dispose();
+
+    const gl = this.renderer.getContext();
+    const supportsHalf =
+      this.renderer.capabilities.isWebGL2 &&
+      Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+
+    this.mainTarget = this._makeRenderTarget(w, h, supportsHalf);
+    this.bloomA = this._makeRenderTarget(Math.max(1, w >> 2), Math.max(1, h >> 2), supportsHalf);
+    this.bloomB = this._makeRenderTarget(Math.max(1, w >> 2), Math.max(1, h >> 2), supportsHalf);
+    this.bloomReady = true;
+  }
+
+  _emitStatus(ms) {
+    this.onStatus({
+      count: this.treeParticles.particleCount,
+      ms,
+      mode: this.mode,
+      theme: this.targetTheme.name,
+      fps: this.currentFps,
+    });
+  }
+
+  setQuality(qualityId) {
+    const preset = QUALITY_PRESETS[qualityId] || QUALITY_PRESETS.medium;
+    this.quality = preset.id;
+    const scale = this.mobile ? preset.scaleMobile : preset.scaleDesktop;
+    const t0 = performance.now();
+    const count = this.treeParticles.rebuild(scale, preset.sizeBoost);
+    const ms = Math.round(performance.now() - t0);
+    this._resize();
+    this.onStatus({
+      count,
+      ms,
+      mode: this.mode,
+      theme: this.targetTheme.name,
+      fps: this.currentFps,
+    });
+  }
+
+  setTheme(themeId) {
+    if (!THEMES[themeId]) return;
+    this.themeId = themeId;
+    this.targetTheme = THEMES[themeId];
+    this.photoWall.setThemeAccent(this.targetTheme.accent);
+    this._emitStatus();
+  }
+
+  setMode(mode) {
+    if (mode !== 'FOCUS') {
+      this.focusedPhotoId = null;
+      this.hoveredPhotoId = null;
+      this.mode = mode === 'SCATTER' ? 'SCATTER' : 'TREE';
+      this.modeBeforeFocus = this.mode;
+    } else {
+      this.mode = 'FOCUS';
+    }
+    if (this.mode !== 'SCATTER') {
+      this.onReticleUpdate({ visible: false });
+    }
+    this.onFocusChange(this.focusedPhotoId);
+    this._emitStatus();
+  }
+
+  resolvePhotoAtNDC(ndcX, ndcY, maxMagneticDist = 0.24) {
+    if (!this.photoWall.shouldRender()) return null;
+    this._ndc.set(clamp(ndcX, -0.98, 0.98), clamp(ndcY, -0.98, 0.98));
+    this._raycaster.setFromCamera(this._ndc, this.camera);
+    const hits = this._raycaster.intersectObjects(this.photoWall.getRaycastTargets(), false);
+    if (hits.length > 0) {
+      return hits[0].object.userData.photoId;
+    }
+    return this.photoWall.pickNearestToScreenPoint(this.camera, ndcX, ndcY, null, maxMagneticDist);
+  }
+
+  focusPhoto(photoId) {
+    if (!photoId || !this.photoWall.hasVisiblePhotos()) return false;
+    if (this.mode !== 'FOCUS') {
+      this.modeBeforeFocus = this.mode;
+    }
+    this.focusedPhotoId = photoId;
+    this.hoveredPhotoId = null;
+    this.mode = 'FOCUS';
+    // 立即刹住相机惯性，让聚焦照片稳稳停在镜头正前方
+    this.targetYaw = this.yaw;
+    this.targetPitch = this.pitch;
+    this.targetDistance = this.distance;
+    this.onReticleUpdate({ visible: false });
+    const pos = this.photoWall.getItemWorldPosition(photoId, this._tmpVec);
+    this.sparkBurst.trigger(pos, this.targetTheme.sparkColors);
+    this.onFocusChange(photoId);
+    this._emitStatus();
+    return true;
+  }
+
+  grabNearestPhoto(ndcX = 0, ndcY = 0, strictTarget = false) {
+    if (!this.photoWall.hasVisiblePhotos()) return false;
+    let id = null;
+    if (strictTarget) {
+      id = this.hoveredPhotoId || this.resolvePhotoAtNDC(ndcX, ndcY, 0.24);
+      if (!id) {
+        this.triggerSparkAtNDC(ndcX, ndcY);
+        return false;
+      }
+    } else {
+      id = this.photoWall.pickNearestToScreenPoint(this.camera, ndcX, ndcY, this.focusedPhotoId);
+    }
+    if (!id) return false;
+    return this.focusPhoto(id);
+  }
+
+  exitFocus(nextMode) {
+    if (this.mode !== 'FOCUS' && !this.focusedPhotoId) return;
+    const target = nextMode || this.modeBeforeFocus || 'TREE';
+    this.focusedPhotoId = null;
+    this.mode = target === 'SCATTER' ? 'SCATTER' : 'TREE';
+    this.onFocusChange(null);
+    this._emitStatus();
+  }
+
+  setAutoRotate(v) {
+    this.autoRotate = Boolean(v);
+  }
+
+  resetView() {
+    this.focusedPhotoId = null;
+    this.targetYaw = -Math.PI / 2;
+    this.targetPitch = 0.36;
+    this.targetDistance = this._defaultDistance();
+    this.setMode('TREE');
+  }
+
+  replayIntro() {
+    this.focusedPhotoId = null;
+    this.setMode('TREE');
+    this.introElapsed = 0;
+    this.introProgress = 0;
+    this.introStarBurstDone = false;
+    this.introUiRevealed = false;
+    this.introCompleted = false;
+    const baseDist = this._defaultDistance();
+    this.yaw = -Math.PI * 0.85;
+    this.pitch = 0.20;
+    this.distance = baseDist * 1.22;
+    this.targetYaw = -Math.PI / 2;
+    this.targetPitch = 0.36;
+    this.targetDistance = baseDist;
+    this.onIntroStart();
+  }
+
+  triggerSparkAtClient(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    this._ndc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    this._ndc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    this.triggerSparkAtNDC(this._ndc.x, this._ndc.y);
+  }
+
+  triggerSparkAtNDC(ndcX, ndcY) {
+    this._ndc.set(clamp(ndcX, -0.95, 0.95), clamp(ndcY, -0.95, 0.95));
+    this._raycaster.setFromCamera(this._ndc, this.camera);
+
+    const centerY = this._isPortraitPhone() ? 5.15 : 4.35;
+    this._tmpVec.set(0, centerY, 0);
+    this.camera.getWorldDirection(this._camDir);
+    this._hitPlane.setFromNormalAndCoplanarPoint(this._camDir.negate(), this._tmpVec);
+
+    if (this._raycaster.ray.intersectPlane(this._hitPlane, this._hitPoint)) {
+      this._hitPoint.x = clamp(this._hitPoint.x, -8, 8);
+      this._hitPoint.y = clamp(this._hitPoint.y, 0.3, 10.6);
+      this._hitPoint.z = clamp(this._hitPoint.z, -8, 8);
+    } else {
+      this._hitPoint.copy(this._tmpVec);
+    }
+
+    this.sparkBurst.trigger(this._hitPoint, this.targetTheme.sparkColors);
+    this.treeParticles.triggerPulse(this._hitPoint);
+    this.onSpark(this._hitPoint);
+  }
+
+  applyHandInput(hand, dt) {
+    const showReticle = Boolean(
+      hand?.detected && this.mode === 'SCATTER' && this.photoWall.shouldRender()
+    );
+
+    if (showReticle) {
+      this.hoveredPhotoId = this.resolvePhotoAtNDC(hand.ndcX, hand.ndcY, 0.24);
+      this.onReticleUpdate({
+        visible: true,
+        x: hand.pointerX,
+        y: hand.pointerY,
+        locked: Boolean(this.hoveredPhotoId),
+        pinching: Boolean(hand.pinching),
+      });
+    } else {
+      this.hoveredPhotoId = null;
+      this.onReticleUpdate({ visible: false });
+    }
+
+    if (!hand || !hand.detected) return;
+    // 聚焦观赏照片或正在捏合时冻结手势旋转与缩放，手部轻微晃动不会带动照片抖动
+    if (this.mode === 'FOCUS' || hand.pinching) return;
+    // 准星锁定照片时适当降低旋转灵敏度，防止捏取时照片溜走
+    const lockDamp = this.hoveredPhotoId ? 0.35 : 1.0;
+    const dead = 0.17;
+    const yawSpeed = 1.25 * lockDamp;
+    const pitchSpeed = 0.78 * lockDamp;
+    if (Math.abs(hand.x) > dead) {
+      const excess = Math.pow(Math.abs(hand.x) - dead, 1.12);
+      this.targetYaw -= Math.sign(hand.x) * excess * yawSpeed * dt;
+    }
+    if (Math.abs(hand.y) > dead) {
+      const excess = Math.pow(Math.abs(hand.y) - dead, 1.12);
+      this.targetPitch = clamp(
+        this.targetPitch + Math.sign(hand.y) * excess * pitchSpeed * dt,
+        -0.08,
+        1.12
+      );
+    }
+    if (hand.zoomFactor !== null && hand.zoomFactor !== undefined && this.mode !== 'FOCUS') {
+      const desiredDist = 33.5 - hand.zoomFactor * (33.5 - 16.0);
+      const zoomDamp = 1 - Math.exp(-dt * 4.5);
+      this.targetDistance = clamp(
+        this.targetDistance + (desiredDist - this.targetDistance) * zoomDamp,
+        12,
+        36
+      );
+    }
+  }
+
+  captureScreenshot(greetingText, greetingStyle) {
+    this._updateCamera();
+    this._renderFrame();
+
+    const glCanvas = this.renderer.domElement;
+    const pic = document.createElement('canvas');
+    pic.width = glCanvas.width;
+    pic.height = glCanvas.height;
+    const ctx = pic.getContext('2d');
+    if (!ctx) throw new Error('无法创建图片绘图环境');
+
+    ctx.drawImage(glCanvas, 0, 0);
+
+    if (greetingText && greetingStyle) {
+      const canvasRect = this.canvas.getBoundingClientRect();
+      const sx = pic.width / Math.max(1, canvasRect.width);
+      const sy = pic.height / Math.max(1, canvasRect.height);
+      const rect = greetingStyle.rect;
+      const fontPx = Math.max(16, parseFloat(greetingStyle.fontSize) * sx);
+
+      ctx.save();
+      ctx.font = `italic ${fontPx}px ${greetingStyle.fontFamily}`;
+      ctx.fillStyle = greetingStyle.color;
+      ctx.shadowColor = greetingStyle.glowColor;
+      ctx.shadowBlur = 14 * sx;
+      ctx.textBaseline = 'alphabetic';
+
+      const textX = greetingStyle.centered ? pic.width / 2 : rect.left * sx;
+      ctx.textAlign = greetingStyle.centered ? 'center' : 'left';
+      ctx.fillText(greetingText, textX, (rect.top + rect.height * 0.80) * sy);
+      ctx.restore();
+    }
+
+    pic.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Christmas-Tree-${this.themeId}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }, 'image/png');
+  }
+
+  _lerpTheme(dt) {
+    const k = 1 - Math.exp(-dt * 5.2);
+    const t = this.targetTheme;
+    const tmp = this._tmpVec;
+
+    for (let i = 0; i < 5; i++) {
+      tmp.set(t.palette[i][0], t.palette[i][1], t.palette[i][2]);
+      this.lerpState.palette[i].lerp(tmp, k);
+    }
+    this.lerpState.starBody.lerp(tmp.set(...t.starBody), k);
+    this.lerpState.starCore.lerp(tmp.set(...t.starCore), k);
+    this.lerpState.skyBase.lerp(tmp.set(...t.skyBase), k);
+    this.lerpState.skyGlow.lerp(tmp.set(...t.skyGlow), k);
+    this.lerpState.floorHaze.lerp(tmp.set(...t.floorHaze), k);
+    this.lerpState.ribbonColor.lerp(tmp.set(...t.ribbonColor), k);
+
+    this.treeParticles.setLerpedTheme(
+      this.lerpState.palette,
+      this.lerpState.starBody,
+      this.lerpState.starCore
+    );
+
+    const cu = this.compositeMat.uniforms;
+    cu.u_skyBase.value.copy(this.lerpState.skyBase);
+    cu.u_skyGlow.value.copy(this.lerpState.skyGlow);
+    cu.u_floorHaze.value.copy(this.lerpState.floorHaze);
+  }
+
+  _updateCamera() {
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+    const cy = Math.cos(this.yaw);
+    const sy = Math.sin(this.yaw);
+
+    const targetY = this._isPortraitPhone() ? 5.15 : 4.25;
+    this.camera.position.set(
+      this.distance * cp * cy,
+      targetY + this.distance * sp,
+      this.distance * cp * sy
+    );
+    this.camera.lookAt(0, targetY, 0);
+  }
+
+  _resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width || window.innerWidth);
+    const cssH = Math.max(1, rect.height || window.innerHeight);
+
+    const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.mobile ? Math.min(1.2, preset.maxDpr) : preset.maxDpr);
+
+    let w = Math.max(1, Math.round(cssW * dpr));
+    let h = Math.max(1, Math.round(cssH * dpr));
+    const maxDim = this.mobile ? 960 : preset.maxDim;
+    const capScale = Math.min(1, maxDim / Math.max(w, h));
+    w = Math.max(1, Math.round(w * capScale));
+    h = Math.max(1, Math.round(h * capScale));
+
+    const portrait = this._isPortraitPhone();
+    if (portrait !== this.lastPortrait) {
+      this.lastPortrait = portrait;
+      this.targetDistance = this._defaultDistance();
+    }
+
+    if (w === this.renderW && h === this.renderH) return;
+    this.renderW = w;
+    this.renderH = h;
+
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(w, h, false);
+    this._rebuildTargets(w, h);
+
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.compositeMat.uniforms.u_aspect.value = w / h;
+  }
+
+  _renderFrame() {
+    // 1. 场景主渲染 -> mainTarget
+    this.renderer.setRenderTarget(this.mainTarget);
+    this.renderer.setClearColor(0x000000, 1);
+    this.renderer.clear(true, false, false);
+    this.renderer.render(this.scene, this.camera);
+
+    if (this.bloomReady) {
+      // 2. 高亮提取 -> bloomA (1/4 分辨率)
+      this.extractMat.uniforms.u_scene.value = this.mainTarget.texture;
+      this.quadMesh.material = this.extractMat;
+      this.renderer.setRenderTarget(this.bloomA);
+      this.renderer.clear(true, false, false);
+      this.renderer.render(this.postScene, this.postCamera);
+
+      // 3. 水平 5-tap 高斯模糊 -> bloomB
+      this.blurMat.uniforms.u_tex.value = this.bloomA.texture;
+      this.blurMat.uniforms.u_step.value.set(1.0 / this.bloomA.width, 0);
+      this.quadMesh.material = this.blurMat;
+      this.renderer.setRenderTarget(this.bloomB);
+      this.renderer.render(this.postScene, this.postCamera);
+
+      // 4. 垂直 5-tap 高斯模糊 -> bloomA
+      this.blurMat.uniforms.u_tex.value = this.bloomB.texture;
+      this.blurMat.uniforms.u_step.value.set(0, 1.0 / this.bloomB.height);
+      this.renderer.setRenderTarget(this.bloomA);
+      this.renderer.render(this.postScene, this.postCamera);
+    }
+
+    // 5. 最终合成色调映射与宇宙薄雾 -> 屏幕
+    this.compositeMat.uniforms.u_scene.value = this.mainTarget.texture;
+    this.compositeMat.uniforms.u_bloom.value = this.bloomReady ? this.bloomA.texture : this.mainTarget.texture;
+    this.quadMesh.material = this.compositeMat;
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(this.postScene, this.postCamera);
+
+    // 6. 独立渲染 3D 照片挂件（绕过 Bloom 与色调映射，树形态下完全跳过零开销）
+    if (this.photoWall.shouldRender()) {
+      this.renderer.clearDepth();
+      this.renderer.render(this.photoScene, this.camera);
+    }
+  }
+
+  _bindEvents() {
+    this._onResize = () => this._resize();
+    window.addEventListener('resize', this._onResize);
+
+    this._onVisibility = () => {
+      this.lastTs = 0;
+    };
+    document.addEventListener('visibilitychange', this._onVisibility);
+
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this.active = false;
+      this.onError('图形上下文丢失，请刷新页面重新加载星河。');
+    };
+    this.canvas.addEventListener('webglcontextlost', this._onContextLost);
+
+    this._onPointerDown = (e) => {
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch (_) {}
+      this.dragging.set(e.pointerId, [e.clientX, e.clientY]);
+      if (this.dragging.size === 1) {
+        this.pointerDownMeta = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+      } else {
+        this.pointerDownMeta = null;
+      }
+      if (this.dragging.size === 2) {
+        const pts = [...this.dragging.values()];
+        this.lastPinchDist = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
+      }
+    };
+
+    this._onPointerMove = (e) => {
+      if (!this.dragging.has(e.pointerId)) return;
+      const prev = this.dragging.get(e.pointerId);
+      const dx = e.clientX - prev[0];
+      const dy = e.clientY - prev[1];
+      this.dragging.set(e.pointerId, [e.clientX, e.clientY]);
+
+      if (this.pointerDownMeta) {
+        const distFromDown = Math.hypot(e.clientX - this.pointerDownMeta.x, e.clientY - this.pointerDownMeta.y);
+        if (distFromDown > 7) this.pointerDownMeta.moved = true;
+      }
+
+      if (this.dragging.size === 1) {
+        this.targetYaw -= dx * 0.0065;
+        this.targetPitch = clamp(this.targetPitch + dy * 0.0048, -0.08, 1.12);
+      } else if (this.dragging.size === 2) {
+        const pts = [...this.dragging.values()];
+        const d = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
+        if (this.lastPinchDist) {
+          this.targetDistance = clamp(this.targetDistance + (this.lastPinchDist - d) * 0.045, 12, 36);
+        }
+        this.lastPinchDist = d;
+      }
+    };
+
+    this._onPointerUp = (e) => {
+      const meta = this.pointerDownMeta;
+      if (this.dragging.size === 1 && meta && !meta.moved && performance.now() - meta.t < 320) {
+        let handled = false;
+        if (
+          this.photoWall.shouldRender() &&
+          (this.mode === 'SCATTER' || this.mode === 'FOCUS') &&
+          this.introProgress >= 0.72
+        ) {
+          const rect = this.canvas.getBoundingClientRect();
+          this._ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+          this._ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+          this._raycaster.setFromCamera(this._ndc, this.camera);
+          const hits = this._raycaster.intersectObjects(this.photoWall.getRaycastTargets(), false);
+          if (hits.length > 0) {
+            const hitId = hits[0].object.userData.photoId;
+            if (this.mode === 'FOCUS' && this.focusedPhotoId === hitId) {
+              this.exitFocus();
+            } else {
+              this.focusPhoto(hitId);
+            }
+            handled = true;
+          } else if (this.mode === 'FOCUS') {
+            this.exitFocus();
+            handled = true;
+          }
+        }
+        if (!handled) {
+          this.triggerSparkAtClient(e.clientX, e.clientY);
+        }
+      }
+      this.dragging.delete(e.pointerId);
+      if (this.dragging.size < 2) this.lastPinchDist = 0;
+      if (this.dragging.size === 0) this.pointerDownMeta = null;
+    };
+
+    this._onWheel = (e) => {
+      e.preventDefault();
+      this.targetDistance = clamp(this.targetDistance + e.deltaY * 0.013, 12, 36);
+    };
+
+    this.canvas.addEventListener('pointerdown', this._onPointerDown);
+    this.canvas.addEventListener('pointermove', this._onPointerMove);
+    this.canvas.addEventListener('pointerup', this._onPointerUp);
+    this.canvas.addEventListener('pointercancel', this._onPointerUp);
+    this.canvas.addEventListener('lostpointercapture', this._onPointerUp);
+    this.canvas.addEventListener('wheel', this._onWheel, { passive: false });
+  }
+
+  _startLoop() {
+    const tick = (now) => {
+      if (!this.active) return;
+      this.rafId = requestAnimationFrame(tick);
+
+      const dt = this.lastTs ? Math.min((now - this.lastTs) / 1000, 0.08) : 0.016;
+      this.lastTs = now;
+      this.elapsed += dt;
+
+      // 开场生长动画推进
+      if (this.introProgress < 1) {
+        this.introElapsed += dt;
+        this.introProgress = Math.min(1, this.introElapsed / this.introDuration);
+
+        if (!this.introStarBurstDone && this.introProgress >= 0.74) {
+          this.introStarBurstDone = true;
+          this.sparkBurst.trigger(this._crownVec, this.targetTheme.sparkColors);
+          this.treeParticles.triggerPulse(this._crownVec);
+        }
+        if (!this.introUiRevealed && this.introProgress >= 0.72) {
+          this.introUiRevealed = true;
+          this.onIntroReveal();
+        }
+        if (this.introProgress >= 1 && !this.introCompleted) {
+          this.introCompleted = true;
+          this.onIntroComplete();
+        }
+      }
+
+      if (!this.dragging.size && this.autoRotate && this.mode !== 'FOCUS') {
+        const rotSpeed = this.mode === 'SCATTER' ? 0.045 : 0.08;
+        this.targetYaw += dt * rotSpeed;
+      }
+
+      const camDamp = 1 - Math.exp(-dt * (this.introProgress < 0.9 ? 3.2 : 11.0));
+      this.yaw += (this.targetYaw - this.yaw) * camDamp;
+      this.pitch += (this.targetPitch - this.pitch) * camDamp;
+      this.distance += (this.targetDistance - this.distance) * camDamp;
+
+      const targetScatter =
+        this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
+          ? 1.0
+          : 0.0;
+      this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * 3.4));
+
+      this._lerpTheme(dt);
+      this._updateCamera();
+
+      const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
+      this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress);
+      this.ribbonMesh.update(this.elapsed, this.scatterFactor, this.lerpState.ribbonColor, this.introProgress);
+      this.sparkBurst.update(dt, pixelScale);
+      this.photoWall.update(
+        dt,
+        this.elapsed,
+        this.camera,
+        this.mode,
+        this.focusedPhotoId,
+        this.scatterFactor,
+        this.introProgress,
+        this.hoveredPhotoId
+      );
+
+      this._renderFrame();
+
+      // 每 500ms 刷新一次 FPS
+      this.fpsFrames++;
+      const fpsElapsed = now - this.fpsWindowStart;
+      if (fpsElapsed >= 500) {
+        this.currentFps = Math.round((this.fpsFrames * 1000) / fpsElapsed);
+        this.fpsFrames = 0;
+        this.fpsWindowStart = now;
+        this._emitStatus();
+      }
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  dispose() {
+    this.active = false;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this._onResize);
+    document.removeEventListener('visibilitychange', this._onVisibility);
+    this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+    this.canvas.removeEventListener('pointerdown', this._onPointerDown);
+    this.canvas.removeEventListener('pointermove', this._onPointerMove);
+    this.canvas.removeEventListener('pointerup', this._onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this._onPointerUp);
+    this.canvas.removeEventListener('lostpointercapture', this._onPointerUp);
+    this.canvas.removeEventListener('wheel', this._onWheel);
+    this.mainTarget?.dispose();
+    this.bloomA?.dispose();
+    this.bloomB?.dispose();
+    this.extractMat.dispose();
+    this.blurMat.dispose();
+    this.compositeMat.dispose();
+    this.quadMesh.geometry.dispose();
+    this.treeParticles.dispose();
+    this.ribbonMesh.dispose();
+    this.sparkBurst.dispose();
+    this.photoWall.dispose();
+    this.renderer.dispose();
+  }
+}
