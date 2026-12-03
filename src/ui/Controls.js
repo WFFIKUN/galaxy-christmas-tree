@@ -1,5 +1,7 @@
 import { THEMES, THEME_ORDER } from '../config/themes.js';
 import { normalizeImageFile, createSampleCards } from '../storage/PhotoStore.js';
+import { treeShareUrl } from '../storage/TreeShare.js';
+import { TreeShareDialog } from './TreeShareDialog.js';
 
 const GREETING_STORAGE_KEY = 'galaxy_tree_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_tree_blessing';
@@ -16,10 +18,11 @@ const DEFAULT_BLESSING = {
 };
 
 export class Controls {
-  constructor({ experience, handController, photoStore }) {
+  constructor({ experience, handController, photoStore, sharedTree }) {
     this.experience = experience;
     this.handController = handController;
     this.photoStore = photoStore;
+    this.shared = Boolean(sharedTree);
 
     this.greetingEl = document.getElementById('greeting');
     this.btnRotate = document.getElementById('btn-rotate');
@@ -69,11 +72,11 @@ export class Controls {
     this.btnBlessingReset = document.getElementById('btn-blessing-reset');
     this.btnBlessingCancel = document.getElementById('btn-blessing-cancel');
 
-    this.blessing = this._loadBlessing();
+    this.blessing = sharedTree ? sharedTree.blessing : this._loadBlessing();
 
     this.themeButtons = new Map();
     this.editingGreeting = false;
-    this.savedGreeting = localStorage.getItem(GREETING_STORAGE_KEY) || 'Merry Christmas';
+    this.savedGreeting = (sharedTree ? sharedTree.greeting : localStorage.getItem(GREETING_STORAGE_KEY)) || 'Merry Christmas';
 
     this._initGreeting();
     this._initThemeDots();
@@ -82,7 +85,30 @@ export class Controls {
     this.applyThemeUI(this.experience.themeId);
     this.syncRotateUI();
     this.syncModeUI();
-    this._loadStoredPhotos();
+    if (sharedTree) {
+      this.experience.setTheme(sharedTree.themeId);
+      this.applyThemeUI(this.experience.themeId);
+      this.btnBlessing.classList.add('hidden');
+      this.greetingEl.removeAttribute('title');
+      this.greetingEl.removeAttribute('aria-label');
+      this.poetryLetter.removeAttribute('title');
+      document.getElementById('photo-edit-actions').classList.add('hidden');
+      const makeTree = document.getElementById('make-own-tree');
+      makeTree.href = treeShareUrl();
+      makeTree.classList.remove('hidden');
+      for (const photo of sharedTree.photos) {
+        this.experience.photoWall.addPhoto({ id: photo.id, dataUrl: photo.url });
+      }
+      this.refreshPhotoUI();
+    } else {
+      this._loadStoredPhotos();
+      new TreeShareDialog(() => ({
+        greeting: this.savedGreeting,
+        blessing: this.blessing,
+        themeId: this.experience.themeId,
+        photos: this.experience.photoWall.items.map((photo) => photo.dataUrl),
+      }));
+    }
   }
 
   _loadBlessing() {
@@ -105,6 +131,7 @@ export class Controls {
   }
 
   openBlessingModal() {
+    if (this.shared) return;
     this.cancelIntroPoetry();
     this.inputBlessingTo.value = this.blessing.to;
     this.inputBlessingBody.value = this.blessing.lines.join('\n');
@@ -320,7 +347,7 @@ export class Controls {
       });
 
       card.appendChild(img);
-      card.appendChild(del);
+      if (!this.shared) card.appendChild(del);
       this.photoGrid.appendChild(card);
     }
   }
@@ -391,7 +418,7 @@ export class Controls {
   }
 
   _beginEditGreeting() {
-    if (this.editingGreeting) return;
+    if (this.shared || this.editingGreeting) return;
     this.editingGreeting = true;
     this.savedGreeting = this.greetingEl.textContent.trim() || 'Merry Christmas';
     this.greetingEl.contentEditable = 'true';
@@ -584,7 +611,7 @@ export class Controls {
     });
 
     document.addEventListener('keydown', (e) => {
-      if (this.editingGreeting) return;
+      if (this.editingGreeting || document.getElementById('tree-share-dialog').open) return;
       if (e.key === 'Escape') {
         if (this.blessingModal && !this.blessingModal.classList.contains('hidden')) {
           this.closeBlessingModal();

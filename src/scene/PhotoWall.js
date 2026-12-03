@@ -195,6 +195,7 @@ export class PhotoWall {
 
     // 居中裁剪为正方形画布，确保各种宽高比照片都能完美填满圆形徽章
     const img = new Image();
+    if (/^https?:\/\//i.test(dataUrl)) img.crossOrigin = 'anonymous';
     img.onload = () => {
       const side = Math.min(img.width, img.height);
       const sx = (img.width - side) * 0.5;

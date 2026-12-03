@@ -3,20 +3,60 @@ import { Experience } from './scene/Experience.js';
 import { HandController } from './interaction/HandController.js';
 import { Controls } from './ui/Controls.js';
 import { PhotoStore } from './storage/PhotoStore.js';
+import { readTreeShare, treeShareUrl } from './storage/TreeShare.js';
 
 const canvas = document.getElementById('scene');
 const errorOverlay = document.getElementById('webgl-error');
+const errorTitle = document.getElementById('webgl-error-title');
 const errorText = document.getElementById('webgl-error-text');
+const sharedId = new URL(location.href).searchParams.get('s');
+let sharedTree;
 
 function showFatalError(msg) {
   errorText.textContent = msg;
   errorOverlay.classList.remove('hidden');
+  if (sharedId === null) return;
+
+  const fallback = document.getElementById('share-fallback');
+  fallback.classList.remove('hidden');
+  const makeTree = document.createElement('a');
+  makeTree.href = treeShareUrl();
+  makeTree.className = 'tool-btn';
+  makeTree.textContent = '制作我的圣诞树';
+  errorTitle.textContent = sharedTree?.greeting || '无法打开圣诞树分享';
+  fallback.replaceChildren();
+  if (sharedTree) {
+    const blessing = document.createElement('p');
+    blessing.textContent = [sharedTree.blessing?.to, ...(sharedTree.blessing?.lines || [])].filter(Boolean).join('\n');
+    const grid = document.createElement('div');
+    grid.className = 'photo-grid';
+    for (const photo of sharedTree.photos) {
+      const original = document.createElement('a');
+      original.className = 'photo-thumb-card';
+      original.href = photo.url;
+      const img = document.createElement('img');
+      img.src = photo.url;
+      img.alt = '查看分享照片';
+      img.loading = 'lazy';
+      original.append(img);
+      grid.append(original);
+    }
+    fallback.append(blessing, grid);
+  }
+  fallback.append(makeTree);
 }
 
-try {
+async function start() {
+  if (sharedId !== null) {
+    errorTitle.textContent = '正在打开圣诞树分享';
+    errorText.textContent = '正在读取照片和祝福…';
+    errorOverlay.classList.remove('hidden');
+    sharedTree = await readTreeShare(sharedId);
+    errorOverlay.classList.add('hidden');
+  }
   let controls = null;
 
-  const photoStore = new PhotoStore();
+  const photoStore = sharedTree ? null : new PhotoStore();
 
   const experience = new Experience(canvas, {
     onStatus: (info) => controls?.updateStatus(info),
@@ -26,7 +66,10 @@ try {
       controls?.cancelIntroPoetry();
     },
     onIntroReveal: () => document.body.classList.remove('intro-pending'),
-    onIntroComplete: () => controls?.playIntroPoetry(),
+    onIntroComplete: () => {
+      if (sharedTree && experience.mode === 'TREE') experience.setMode('SCATTER');
+      controls?.playIntroPoetry();
+    },
     onFocusChange: () => controls?.syncModeUI(),
     onReticleUpdate: (st) => controls?.updateReticle(st),
   });
@@ -61,13 +104,15 @@ try {
     },
   });
 
-  controls = new Controls({ experience, handController, photoStore });
+  controls = new Controls({ experience, handController, photoStore, sharedTree });
   controls.updateStatus({
     count: experience.treeParticles.particleCount,
     mode: experience.mode,
     theme: experience.targetTheme.name,
   });
-} catch (err) {
+}
+
+start().catch((err) => {
   console.error(err);
   showFatalError(err?.message || '初始化 WebGL 渲染环境失败，请检查浏览器硬件加速设置。');
-}
+});
