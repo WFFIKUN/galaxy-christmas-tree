@@ -67,7 +67,6 @@ async function start() {
     },
     onIntroReveal: () => document.body.classList.remove('intro-pending'),
     onIntroComplete: () => {
-      if (sharedTree && experience.mode === 'TREE') experience.setMode('SCATTER');
       controls?.playIntroPoetry();
     },
     onFocusChange: () => controls?.syncModeUI(),

@@ -1,6 +1,9 @@
 import {
   MAX_SHARE_PHOTOS, createTreeShare, requestTreeShare, treeShareIdentity, treeShareUrl,
 } from '../storage/TreeShare.js';
+import { renderTreeSharePoster } from './TreeSharePoster.js';
+
+const SHARER_NAME_KEY = 'galaxy_tree_sharer_name';
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -14,6 +17,23 @@ function button(text, onClick, className = 'tool-btn') {
   node.type = 'button';
   node.addEventListener('click', onClick);
   return node;
+}
+
+function loadSharerName() {
+  try {
+    return localStorage.getItem(SHARER_NAME_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveSharerName(name) {
+  try {
+    if (name) localStorage.setItem(SHARER_NAME_KEY, name);
+    else localStorage.removeItem(SHARER_NAME_KEY);
+  } catch {
+    // 忽略本地存储异常
+  }
 }
 
 export class TreeShareDialog {
@@ -48,7 +68,16 @@ export class TreeShareDialog {
       this.status.textContent = '请先上传照片，再生成分享二维码。';
       return;
     }
-    const note = element('p', '选中的照片、当前主题和祝福将一起分享。拿到链接或二维码的人都能查看。', 'photo-modal-tip');
+    const note = element('p', '选中的照片、当前主题和祝福将一起生成分享海报。拿到链接或二维码的人都能查看。', 'photo-modal-tip');
+    const sharerField = element('label', '', 'blessing-field');
+    sharerField.append(element('span', '分享者署名（选填，将印在海报上）'));
+    const sharerInput = element('input', '', 'blessing-input');
+    sharerInput.type = 'text';
+    sharerInput.maxLength = 24;
+    sharerInput.placeholder = '例如：你的名字 / 小星';
+    sharerInput.value = loadSharerName();
+    sharerField.append(sharerInput);
+
     const grid = element('div', '', 'photo-grid tree-share-selection');
     const choices = tree.photos.map((src, index) => {
       const card = element('label', '', 'photo-thumb-card');
@@ -65,19 +94,29 @@ export class TreeShareDialog {
       return checkbox;
     });
     const actions = element('div', '', 'photo-modal-actions');
-    const submit = button('上传并生成二维码', async () => {
+    const submit = button('上传并生成分享海报', async () => {
       const photos = tree.photos.filter((_, index) => choices[index].checked);
-      submit.disabled = this.closeButton.disabled = true;
+      const sharerName = sharerInput.value.trim();
+      saveSharerName(sharerName);
+      submit.disabled = this.closeButton.disabled = sharerInput.disabled = true;
       choices.forEach((choice) => { choice.disabled = true; });
       try {
+        const treeCanvas = tree.captureTree?.();
         const id = await createTreeShare({ ...tree, photos }, {
           onProgress: (message) => { this.status.textContent = message; },
         });
-        await this.showLink(id);
+        await this.showLink(id, {
+          greeting: tree.greeting,
+          blessing: tree.blessing,
+          sharerName,
+          themeId: tree.themeId,
+          photoCount: photos.length,
+          treeCanvas,
+        });
       } catch (error) {
         this.status.textContent = error.message;
       } finally {
-        this.closeButton.disabled = false;
+        this.closeButton.disabled = sharerInput.disabled = false;
         choices.forEach((choice) => { choice.disabled = false; });
         submit.disabled = false;
       }
@@ -89,13 +128,14 @@ export class TreeShareDialog {
     };
     grid.addEventListener('change', update);
     actions.append(submit);
-    this.content.append(note, grid, actions);
+    this.content.append(note, sharerField, grid, actions);
     update();
   }
 
-  async showLink(shareId) {
-    this.open('圣诞树分享二维码');
+  async showLink(shareId, meta = {}) {
+    this.open('圣诞树分享海报');
     const url = treeShareUrl(shareId);
+    const note = element('p', '保存海报后发送到微信，好友扫码即可观赏圣诞树与照片。', 'photo-modal-tip');
     const field = element('input', '', 'blessing-input tree-share-link');
     field.readOnly = true;
     field.value = url;
@@ -115,21 +155,43 @@ export class TreeShareDialog {
         this.status.textContent = '请手动复制选中的链接';
       }
     }), open);
-    this.content.append(field, actions);
-    this.status.textContent = '链接已生成，好友可以直接打开或扫码查看。';
+    this.content.append(note, field, actions);
+    this.status.textContent = '正在合成分享海报…';
     try {
-      const { default: QRCode } = await import('qrcode');
-      const src = await QRCode.toDataURL(url, { width: 512, margin: 3 });
-      const image = element('img', '', 'tree-share-qr');
-      image.src = src;
-      image.alt = '星河圣诞树分享二维码';
-      const download = element('a', '保存二维码', 'tool-btn active');
-      download.href = src;
-      download.download = '圣诞树分享二维码.png';
-      field.before(image);
-      actions.append(download);
+      const tree = this.getTree();
+      const canvas = await renderTreeSharePoster({
+        treeCanvas: meta.treeCanvas ?? tree.captureTree?.(),
+        greeting: meta.greeting ?? tree.greeting,
+        blessing: meta.blessing ?? tree.blessing,
+        sharerName: meta.sharerName ?? loadSharerName(),
+        themeId: meta.themeId ?? tree.themeId,
+        photoCount: meta.photoCount ?? tree.photos.length,
+        shareUrl: url,
+      });
+      const image = element('img', '', 'tree-share-poster');
+      image.src = canvas.toDataURL('image/png');
+      image.alt = '星河圣诞树分享海报';
+      const saveBtn = button('保存海报', () => {
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            this.status.textContent = '海报导出失败，请长按或右键海报保存';
+            return;
+          }
+          const href = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = href;
+          a.download = '星河圣诞树分享海报.png';
+          document.body.append(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(href), 15000);
+        }, 'image/png');
+      }, 'tool-btn active');
+      note.after(image);
+      actions.prepend(saveBtn);
+      this.status.textContent = '分享海报已生成，保存后发给好友扫码即可观赏。';
     } catch {
-      this.status.textContent = '二维码暂时无法生成，仍可复制链接分享。';
+      this.status.textContent = '海报生成失败，仍可复制下方链接分享。';
     }
   }
 
@@ -168,7 +230,13 @@ export class TreeShareDialog {
         row.append(element('strong', share.greeting), element('p',
           (published ? '已发布' : '上传草稿') + ' · ' + share.photoCount + ' 张 · ' +
           new Date(share.updatedAt).toLocaleString(), 'photo-modal-tip'));
-        if (published) rowActions.append(button('查看二维码', () => this.showLink(share.shareId)));
+        if (published) {
+          rowActions.append(button('查看海报', () => this.showLink(share.shareId, {
+            greeting: share.greeting,
+            themeId: share.themeId,
+            photoCount: share.photoCount,
+          })));
+        }
         rowActions.append(button(published ? '撤销分享' : '删除草稿',
           () => update('revoke', share.shareId)));
         row.append(rowActions);

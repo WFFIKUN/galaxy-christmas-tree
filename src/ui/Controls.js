@@ -1,5 +1,5 @@
 import { THEMES, THEME_ORDER } from '../config/themes.js';
-import { normalizeImageFile, createSampleCards } from '../storage/PhotoStore.js';
+import { normalizeImageFile } from '../storage/PhotoStore.js';
 import { treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
 
@@ -35,7 +35,6 @@ export class Controls {
     this.btnPhotos = document.getElementById('btn-photos');
     this.photoBadge = document.getElementById('photo-badge');
     this.btnBlessing = document.getElementById('btn-blessing');
-    this.btnShot = document.getElementById('btn-shot');
     this.btnReset = document.getElementById('btn-reset');
     this.btnFull = document.getElementById('btn-full');
 
@@ -43,8 +42,6 @@ export class Controls {
     this.photoModal = document.getElementById('photo-modal');
     this.btnPhotoClose = document.getElementById('btn-photo-close');
     this.btnPhotoUpload = document.getElementById('btn-photo-upload');
-    this.btnPhotoSample = document.getElementById('btn-photo-sample');
-    this.btnPhotoToggle = document.getElementById('btn-photo-toggle');
     this.btnPhotoClear = document.getElementById('btn-photo-clear');
     this.photoGrid = document.getElementById('photo-grid');
 
@@ -86,6 +83,7 @@ export class Controls {
     this.syncRotateUI();
     this.syncModeUI();
     if (sharedTree) {
+      document.body.classList.add('shared-mode');
       this.experience.setTheme(sharedTree.themeId);
       this.applyThemeUI(this.experience.themeId);
       this.btnBlessing.classList.add('hidden');
@@ -107,6 +105,7 @@ export class Controls {
         blessing: this.blessing,
         themeId: this.experience.themeId,
         photos: this.experience.photoWall.items.map((photo) => photo.dataUrl),
+        captureTree: () => this.experience.captureTreePosterFrame(),
       }));
     }
   }
@@ -247,9 +246,19 @@ export class Controls {
   }
 
   _initHintText() {
-    if (this.experience.mobile) {
-      this.hintEl.textContent = '单指旋转 · 双指缩放 · 点击撒星光 · 点击文字改祝福';
-    }
+    const update = () => {
+      const compact = this.experience.mobile || window.innerWidth <= 820;
+      if (compact) {
+        this.hintEl.textContent = this.shared
+          ? '单指旋转 · 双指缩放 · 点击撒星光/照片'
+          : '单指旋转 · 双指缩放 · 点击撒星光 · 点击文字改祝福';
+      } else {
+        this.hintEl.textContent =
+          '拖拽旋转 · 滚轮缩放 · 点击撒星光/照片 · G 抓照片 · Space 暂停 · X 星云';
+      }
+    };
+    update();
+    window.addEventListener('resize', update);
   }
 
   applyThemeUI(themeId) {
@@ -302,13 +311,12 @@ export class Controls {
     const count = items.length;
     this.photoBadge.textContent = String(count);
     this.photoBadge.classList.toggle('hidden', count === 0);
-    this.btnPhotoToggle.textContent = this.experience.photoWall.visible ? '隐藏挂件' : '显示挂件';
 
     this.photoGrid.innerHTML = '';
     if (!count) {
       const empty = document.createElement('div');
       empty.className = 'photo-empty';
-      empty.textContent = '暂无挂件照片，点击「上传照片」或「示例贺卡」即可添加到圣诞树。';
+      empty.textContent = '暂无挂件照片，点击「上传照片」即可添加到圣诞树。';
       this.photoGrid.appendChild(empty);
       return;
     }
@@ -446,23 +454,6 @@ export class Controls {
     }
   }
 
-  _captureShot() {
-    const theme = THEMES[this.experience.themeId];
-    const style = getComputedStyle(this.greetingEl);
-    const rect = this.greetingEl.getBoundingClientRect();
-    const glowMatch = style.textShadow.match(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g);
-    const glowColor = glowMatch ? glowMatch[glowMatch.length - 1] : theme.accent;
-
-    this.experience.captureScreenshot(this.greetingEl.textContent.trim(), {
-      rect,
-      fontSize: style.fontSize,
-      fontFamily: style.fontFamily,
-      color: theme.textColor,
-      glowColor,
-      centered: window.innerWidth <= 820,
-    });
-  }
-
   _toggleFullscreen() {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
@@ -559,27 +550,6 @@ export class Controls {
       this.refreshPhotoUI();
     });
 
-    this.btnPhotoSample?.addEventListener('click', async () => {
-      const cards = createSampleCards();
-      for (const item of cards) {
-        await this.photoStore?.add(item);
-        this.experience.photoWall.addPhoto(item);
-      }
-      if (!this.experience.photoWall.visible) {
-        this.experience.photoWall.setVisible(true);
-      }
-      this.refreshPhotoUI();
-    });
-
-    this.btnPhotoToggle?.addEventListener('click', () => {
-      const next = !this.experience.photoWall.visible;
-      this.experience.photoWall.setVisible(next);
-      if (!next && this.experience.mode === 'FOCUS') {
-        this.experience.exitFocus();
-      }
-      this.refreshPhotoUI();
-    });
-
     this.btnPhotoClear?.addEventListener('click', async () => {
       await this.photoStore?.clear();
       this.experience.photoWall.clear();
@@ -588,8 +558,6 @@ export class Controls {
       }
       this.refreshPhotoUI();
     });
-
-    this.btnShot.addEventListener('click', () => this._captureShot());
 
     this.btnReset.addEventListener('click', () => {
       this.experience.resetView();
@@ -654,9 +622,6 @@ export class Controls {
         } else {
           this.openPhotoModal();
         }
-      } else if (k === 's') {
-        e.preventDefault();
-        this._captureShot();
       } else if (k === 'f') {
         this._toggleFullscreen();
       }

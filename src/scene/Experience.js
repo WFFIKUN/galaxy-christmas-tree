@@ -491,6 +491,53 @@ export class Experience {
     }
   }
 
+  captureTreePosterFrame() {
+    const prevYaw = this.yaw;
+    const prevPitch = this.pitch;
+    const prevDist = this.distance;
+    const prevScatter = this.scatterFactor;
+    const prevIntro = this.introProgress;
+    const prevPhotoVisible = this.photoWall.visible;
+    const prevAnyOpacity = this.photoWall.anyOpacityVisible;
+    const prevGroupVisible = this.photoWall.group.visible;
+    const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
+
+    try {
+      this.yaw = -Math.PI / 2;
+      this.pitch = 0.22;
+      this.distance = 25.5;
+      this.scatterFactor = 0;
+      this.introProgress = 1;
+      this.photoWall.setVisible(false);
+      this.treeParticles.update(0, this.elapsed, pixelScale, 0, 1);
+      this.ribbonMesh.update(this.elapsed, 0, this.lerpState.ribbonColor, 1);
+      this._updateCamera();
+      this._renderFrame();
+
+      const glCanvas = this.renderer.domElement;
+      const pic = document.createElement('canvas');
+      pic.width = glCanvas.width;
+      pic.height = glCanvas.height;
+      const ctx = pic.getContext('2d');
+      if (!ctx) throw new Error('无法创建海报画布');
+      ctx.drawImage(glCanvas, 0, 0);
+      return pic;
+    } finally {
+      this.yaw = prevYaw;
+      this.pitch = prevPitch;
+      this.distance = prevDist;
+      this.scatterFactor = prevScatter;
+      this.introProgress = prevIntro;
+      this.photoWall.visible = prevPhotoVisible;
+      this.photoWall.anyOpacityVisible = prevAnyOpacity;
+      this.photoWall.group.visible = prevGroupVisible;
+      this.treeParticles.update(0, this.elapsed, pixelScale, prevScatter, prevIntro);
+      this.ribbonMesh.update(this.elapsed, prevScatter, this.lerpState.ribbonColor, prevIntro);
+      this._updateCamera();
+      this._renderFrame();
+    }
+  }
+
   captureScreenshot(greetingText, greetingStyle) {
     this._updateCamera();
     this._renderFrame();
@@ -702,7 +749,8 @@ export class Experience {
       }
 
       if (this.dragging.size === 1) {
-        this.targetYaw -= dx * 0.0065;
+        const yawDir = e.pointerType === 'touch' || this.mobile ? 1 : -1;
+        this.targetYaw += dx * 0.0065 * yawDir;
         this.targetPitch = clamp(this.targetPitch + dy * 0.0048, -0.08, 1.12);
       } else if (this.dragging.size === 2) {
         const pts = [...this.dragging.values()];
