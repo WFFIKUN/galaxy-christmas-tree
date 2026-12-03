@@ -50,6 +50,48 @@ async function rpcTransaction(db, action, input) {
   return data;
 }
 
+async function findExistingPaths(bucket, paths) {
+  const unique = [...new Set((paths || []).filter((p) => typeof p === 'string' && p))];
+  if (!unique.length) return new Set();
+  const { data, error } = await bucket.createSignedUrls(unique, 60);
+  if (error || !Array.isArray(data)) return new Set();
+  return new Set(
+    data.filter((item) => item && !item.error && item.signedUrl).map((item) => item.path)
+  );
+}
+
+async function uploadOrVerifyExisting(bucket, path, bytes, sha256) {
+  const { error } = await bucket.upload(path, bytes, {
+    contentType: 'image/jpeg',
+    upsert: false,
+  });
+  const status = Number(error?.statusCode);
+  const settled = !error || (status >= 400 && status < 500 && status !== 408);
+
+  if (error) {
+    if (
+      !['400', '409'].includes(String(error.statusCode)) &&
+      !/already exists|duplicate/i.test(error.message || '')
+    ) {
+      const err = new ShareError('照片上传失败，请重试', 503);
+      err.settled = settled;
+      throw err;
+    }
+    const existing = await bucket.download(path);
+    if (existing.error || !existing.data) {
+      const err = new ShareError('已有照片无法核对，请重试', 503);
+      err.settled = settled;
+      throw err;
+    }
+    const actual = new Uint8Array(await existing.data.arrayBuffer());
+    if (actual.length !== bytes.length || (await hash(actual)) !== sha256) {
+      const err = new ShareError('已有照片与清单不符，不能覆盖');
+      err.settled = settled;
+      throw err;
+    }
+  }
+}
+
 export async function cleanSharedFiles(db, auth) {
   const bucket = db.storage.from(BUCKET);
   const pending = await rpcTransaction(db, 'cleanup-list', auth);
@@ -176,12 +218,50 @@ export async function handleTreeShareAction(input, db, sourceHash = '') {
     if (!validKey(sourceHash)) {
       throw new ShareError('分享服务暂时不可用', 503);
     }
-    return rpcTransaction(db, 'begin', {
+    const result = await rpcTransaction(db, 'begin', {
       ...auth,
       targetId: input.targetId || input.shareId,
       manifest: sanitizeManifest(input.manifest, input.shareId),
       sourceHash,
     });
+
+    if (Array.isArray(result?.uploadedIds) && result.uploadedIds.length > 0) {
+      const { data: refs, error: refsError } = await db
+        .from('tree_share_object_refs')
+        .select('file_id, object_id')
+        .eq('session_id', input.shareId)
+        .in('file_id', result.uploadedIds);
+
+      if (!refsError && Array.isArray(refs) && refs.length > 0) {
+        const objectIds = [...new Set(refs.map((r) => r.object_id).filter(Boolean))];
+        const { data: objs, error: objsError } = await db
+          .from('tree_share_objects')
+          .select('id, storage_path')
+          .in('id', objectIds);
+
+        if (!objsError && Array.isArray(objs)) {
+          const pathByObj = new Map(objs.map((o) => [o.id, o.storage_path]));
+          const pathByFile = new Map(
+            refs.map((r) => [r.file_id, pathByObj.get(r.object_id)]).filter(([, p]) => Boolean(p))
+          );
+          const existing = await findExistingPaths(
+            db.storage.from(BUCKET),
+            [...pathByFile.values()]
+          );
+          const verifiedIds = result.uploadedIds.filter((id) =>
+            existing.has(pathByFile.get(id))
+          );
+          result.uploadedIds = verifiedIds;
+          if (Array.isArray(result.reusedIds)) {
+            result.reusedIds = result.reusedIds.filter((id) =>
+              existing.has(pathByFile.get(id))
+            );
+          }
+        }
+      }
+    }
+
+    return result;
   }
 
   if (input.action === 'upload') {
@@ -197,40 +277,21 @@ export async function handleTreeShareAction(input, db, sourceHash = '') {
     };
 
     const start = await rpcTransaction(db, 'upload-start', file);
+    const bucket = db.storage.from(BUCKET);
     if (start.ready) {
-      return { fileId: input.fileId, bytes: bytes.length, reused: true };
+      const existing = await findExistingPaths(bucket, [start.path]);
+      if (existing.has(start.path)) {
+        return { fileId: input.fileId, bytes: bytes.length, reused: true };
+      }
+      await uploadOrVerifyExisting(bucket, start.path, bytes, sha256);
+      return { fileId: input.fileId, bytes: bytes.length, repaired: true };
     }
 
-    const bucket = db.storage.from(BUCKET);
-    let settled = false;
     try {
-      const { error } = await bucket.upload(start.path, bytes, {
-        contentType: 'image/jpeg',
-        upsert: false,
-      });
-      const status = Number(error?.statusCode);
-      settled = !error || (status >= 400 && status < 500 && status !== 408);
-
-      if (error) {
-        if (
-          !['400', '409'].includes(String(error.statusCode)) &&
-          !/already exists|duplicate/i.test(error.message || '')
-        ) {
-          throw new ShareError('照片上传失败，请重试', 503);
-        }
-        const existing = await bucket.download(start.path);
-        if (existing.error || !existing.data) {
-          throw new ShareError('已有照片无法核对，请重试', 503);
-        }
-        const actual = new Uint8Array(await existing.data.arrayBuffer());
-        if (actual.length !== bytes.length || (await hash(actual)) !== sha256) {
-          throw new ShareError('已有照片与清单不符，不能覆盖');
-        }
-      }
-
+      await uploadOrVerifyExisting(bucket, start.path, bytes, sha256);
       await rpcTransaction(db, 'upload-done', file);
     } catch (error) {
-      if (settled) {
+      if (error?.settled) {
         await rpcTransaction(db, 'upload-failed', file).catch(() => {});
       }
       throw error;
