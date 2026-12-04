@@ -1,18 +1,8 @@
-export const CACHE_NAME = 'galaxy-tree-mediapipe-v0.10.18';
+const CACHE_PREFIX = 'galaxy-tree-mediapipe-';
+export const CACHE_NAME = 'galaxy-tree-mediapipe-v0.10.35';
 
-export const WASM_BASE_URLS = [
-  'https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
-  'https://registry.npmmirror.com/@mediapipe/tasks-vision/0.10.18/files/wasm',
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
-  './mediapipe/wasm',
-];
-
-export const MODEL_URLS = [
-  'https://fastly.jsdelivr.net/gh/zwxll/galaxy-christmas-tree@main/public/mediapipe/hand_landmarker.task',
-  'https://cdn.jsdelivr.net/gh/zwxll/galaxy-christmas-tree@main/public/mediapipe/hand_landmarker.task',
-  './mediapipe/hand_landmarker.task',
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-];
+export const WASM_BASE_URL = './mediapipe/wasm';
+export const MODEL_URL = './mediapipe/hand_landmarker.task';
 
 export const EXPECTED_BYTES = {
   'vision_wasm_internal.js': 322_044,
@@ -28,61 +18,30 @@ export const MIN_BYTES = {
   model: 1_000_000,
 };
 
-async function openCache(cacheStorage) {
+async function cleanupStaleCaches(cacheStorage) {
+  if (!cacheStorage?.keys || !cacheStorage?.delete) return;
+  try {
+    const names = await cacheStorage.keys();
+    await Promise.all(
+      names
+        .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+        .map((name) => cacheStorage.delete(name))
+    );
+  } catch {
+    // 忽略旧缓存清理异常
+  }
+}
+
+async function openCache(cacheStorage, state) {
   if (!cacheStorage?.open) return null;
+  if (!state.cleaned) {
+    state.cleaned = true;
+    await cleanupStaleCaches(cacheStorage);
+  }
   try {
     return await cacheStorage.open(CACHE_NAME);
   } catch {
     return null;
-  }
-}
-
-async function raceFetchResponse(urls, { fetchFn, timeoutMs = 25_000 }) {
-  if (typeof fetchFn !== 'function') {
-    throw new Error('当前环境不支持网络请求');
-  }
-  const controllers = urls.map(() => new AbortController());
-  const timers = [];
-  let lastError = null;
-
-  const attempt = (url, index) =>
-    new Promise((resolve, reject) => {
-      const controller = controllers[index];
-      const timer = setTimeout(() => controller.abort(new Error('Request timeout')), timeoutMs);
-      timers.push(timer);
-
-      Promise.resolve(fetchFn(url, { signal: controller.signal }))
-        .then((response) => {
-          const contentType = (response?.headers?.get?.('content-type') || '').toLowerCase();
-          if (!response?.ok || contentType.includes('text/html')) {
-            response?.body?.cancel?.().catch?.(() => {});
-            const err = new Error(`无效资源响应 (${response?.status || 0}): ${url}`);
-            lastError = err;
-            reject(err);
-            return;
-          }
-          resolve({ response, winnerIndex: index, url });
-        })
-        .catch((err) => {
-          if (err?.name !== 'AbortError') lastError = err;
-          reject(err);
-        });
-    });
-
-  try {
-    const winner = await Promise.any(urls.map((url, idx) => attempt(url, idx)));
-    controllers.forEach((ctrl, idx) => {
-      if (idx !== winner.winnerIndex) ctrl.abort();
-    });
-    return {
-      response: winner.response,
-      winnerUrl: winner.url,
-      remainingUrls: urls.filter((_, idx) => idx !== winner.winnerIndex),
-    };
-  } catch {
-    throw lastError || new Error('所有模型源加载失败');
-  } finally {
-    timers.forEach((t) => clearTimeout(t));
   }
 }
 
@@ -121,6 +80,30 @@ async function readResponseBytes(response, { expectedBytes = 0, onChunk } = {}) 
   return combined;
 }
 
+async function fetchAsset(url, { fetchFn, timeoutMs = 25_000, expectedBytes = 0, minBytes = 1, onChunk }) {
+  if (typeof fetchFn !== 'function') {
+    throw new Error('当前环境不支持网络请求');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Request timeout')), timeoutMs);
+
+  try {
+    const response = await fetchFn(url, { signal: controller.signal });
+    const contentType = (response?.headers?.get?.('content-type') || '').toLowerCase();
+    if (!response?.ok || contentType.includes('text/html')) {
+      response?.body?.cancel?.().catch?.(() => {});
+      throw new Error(`无效资源响应 (${response?.status || 0}): ${url}`);
+    }
+    const bytes = await readResponseBytes(response, { expectedBytes, onChunk });
+    if (bytes.byteLength < minBytes) {
+      throw new Error(`模型文件大小异常 (${bytes.byteLength})`);
+    }
+    return bytes;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function createMediaPipeAssetLoader({
   fetchFn = globalThis.fetch?.bind(globalThis),
   cacheStorage = globalThis.caches,
@@ -128,34 +111,11 @@ export function createMediaPipeAssetLoader({
 } = {}) {
   const memory = new Map();
   const inflight = new Map();
-
-  async function fetchFromMirrors(urls, { expectedBytes, minBytes, onChunk }) {
-    let candidates = [...urls];
-    let lastError = null;
-
-    while (candidates.length > 0) {
-      const { response, remainingUrls } = await raceFetchResponse(candidates, {
-        fetchFn,
-        timeoutMs,
-      });
-      try {
-        const bytes = await readResponseBytes(response, { expectedBytes, onChunk });
-        if (bytes.byteLength < minBytes) {
-          throw new Error(`模型文件大小异常 (${bytes.byteLength})`);
-        }
-        return bytes;
-      } catch (err) {
-        lastError = err;
-        candidates = remainingUrls;
-      }
-    }
-
-    throw lastError || new Error('模型下载失败');
-  }
+  const cacheState = { cleaned: false };
 
   async function loadAsset({
     cacheKey,
-    urls,
+    url,
     expectedBytes = 0,
     minBytes = 1,
     contentType = 'application/octet-stream',
@@ -193,7 +153,7 @@ export function createMediaPipeAssetLoader({
 
     entry.promise = (async () => {
       const cacheReqKey = `./mediapipe-cache/${cacheKey}`;
-      const cache = await openCache(cacheStorage);
+      const cache = await openCache(cacheStorage, cacheState);
       if (cache) {
         try {
           const hit = await cache.match(cacheReqKey);
@@ -210,7 +170,9 @@ export function createMediaPipeAssetLoader({
         }
       }
 
-      const bytes = await fetchFromMirrors(urls, {
+      const bytes = await fetchAsset(url, {
+        fetchFn,
+        timeoutMs,
         expectedBytes,
         minBytes,
         onChunk: notify,
@@ -290,7 +252,7 @@ export function createMediaPipeAssetLoader({
         0,
         loadAsset({
           cacheKey: loaderFile,
-          urls: WASM_BASE_URLS.map((base) => `${base}/${loaderFile}`),
+          url: `${WASM_BASE_URL}/${loaderFile}`,
           expectedBytes: slots[0].total,
           minBytes: MIN_BYTES.loader,
           contentType: 'application/javascript',
@@ -301,7 +263,7 @@ export function createMediaPipeAssetLoader({
         1,
         loadAsset({
           cacheKey: wasmFile,
-          urls: WASM_BASE_URLS.map((base) => `${base}/${wasmFile}`),
+          url: `${WASM_BASE_URL}/${wasmFile}`,
           expectedBytes: slots[1].total,
           minBytes: MIN_BYTES.wasm,
           contentType: 'application/wasm',
@@ -312,7 +274,7 @@ export function createMediaPipeAssetLoader({
         2,
         loadAsset({
           cacheKey: 'hand_landmarker.task',
-          urls: MODEL_URLS,
+          url: MODEL_URL,
           expectedBytes: slots[2].total,
           minBytes: MIN_BYTES.model,
           contentType: 'application/octet-stream',
