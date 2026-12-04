@@ -854,8 +854,9 @@ a.tool-btn {
 }
 
 .poetry-to {
-  font-family: "Snell Roundhand", "Apple Chancery", "Brush Script MT", "STKaiti", "KaiTi", cursive, serif;
-  font-style: italic;
+  font-family: "STKaiti", "Kaiti SC", "KaiTi", "Songti SC", "STSong", "FangSong", "Noto Serif SC", Georgia, serif;
+  font-style: normal;
+  font-weight: 400;
   font-size: clamp(20px, 2.2vw, 30px);
   color: var(--greeting-color);
   text-shadow: var(--greeting-shadow);
@@ -864,13 +865,18 @@ a.tool-btn {
 }
 
 .poetry-lines {
-  font-family: "Long Cang", "STKaiti", "Kaiti SC", "KaiTi", "FangSong", "Noto Serif SC", Georgia, serif;
+  font-family: "STKaiti", "Kaiti SC", "KaiTi", "Songti SC", "STSong", "FangSong", "Noto Serif SC", Georgia, serif;
   font-weight: 400;
   font-size: clamp(19px, 1.85vw, 26px);
   line-height: 1.88;
   letter-spacing: 0.08em;
   color: rgba(255, 248, 238, 0.96);
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92), 0 0 18px var(--accent-soft);
+}
+
+.intro-poetry.poetry-font-ready .poetry-to,
+.intro-poetry.poetry-font-ready .poetry-lines {
+  font-family: "Long Cang", "STKaiti", "Kaiti SC", "KaiTi", "Songti SC", "STSong", "FangSong", "Noto Serif SC", Georgia, serif;
 }
 
 .poetry-line {

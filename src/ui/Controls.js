@@ -65,6 +65,9 @@ export class Controls {
     this.poetryToEl = document.getElementById('poetry-to');
     this.poetryLinesEl = document.getElementById('poetry-lines');
     this.poetryTimers = [];
+    this.poetryRunId = 0;
+    this._fontPreloadKey = '';
+    this._fontPreloadPromise = null;
 
     this.blessingModal = document.getElementById('blessing-modal');
     this.btnBlessingClose = document.getElementById('btn-blessing-close');
@@ -75,6 +78,7 @@ export class Controls {
     this.btnBlessingCancel = document.getElementById('btn-blessing-cancel');
 
     this.blessing = sharedTree ? sharedTree.blessing : this._loadBlessing();
+    this._preloadBlessingFonts(this.blessing);
 
     this.themeButtons = new Map();
     this.editingGreeting = false;
@@ -147,7 +151,72 @@ export class Controls {
     this.blessingModal.classList.add('hidden');
   }
 
+  _getBlessingChars(blessing = this.blessing) {
+    const text = `${blessing?.to || ''}${(blessing?.lines || []).join('')}`.replace(/\s+/g, '');
+    return Array.from(new Set(text));
+  }
+
+  _preloadBlessingFonts(blessing = this.blessing) {
+    const chars = this._getBlessingChars(blessing);
+    const key = chars.join('');
+    if (!key || !document.fonts?.load) {
+      return Promise.resolve(false);
+    }
+    if (this._fontPreloadKey === key && this._fontPreloadPromise) {
+      return this._fontPreloadPromise;
+    }
+
+    const promise = Promise.all(chars.map((ch) => document.fonts.load('400 24px "Long Cang"', ch)))
+      .then((results) => {
+        const faces = new Set();
+        for (const list of results) {
+          for (const face of list || []) {
+            faces.add(face);
+          }
+        }
+        const allLoaded = faces.size > 0 && Array.from(faces).every((face) => face.status === 'loaded');
+        if (!allLoaded && this._fontPreloadPromise === promise) {
+          this._fontPreloadKey = '';
+          this._fontPreloadPromise = null;
+        }
+        return allLoaded;
+      })
+      .catch(() => {
+        if (this._fontPreloadPromise === promise) {
+          this._fontPreloadKey = '';
+          this._fontPreloadPromise = null;
+        }
+        return false;
+      });
+
+    this._fontPreloadKey = key;
+    this._fontPreloadPromise = promise;
+    return promise;
+  }
+
+  _waitForBlessingFonts(blessing, timeoutMs = 2200) {
+    const preload = this._preloadBlessingFonts(blessing);
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
+      }, timeoutMs);
+
+      preload.then((ready) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(ready);
+        }
+      });
+    });
+  }
+
   cancelIntroPoetry() {
+    this.poetryRunId += 1;
     for (const id of this.poetryTimers) {
       clearTimeout(id);
     }
@@ -159,9 +228,29 @@ export class Controls {
     this.poetryLinesEl.innerHTML = '';
   }
 
-  playIntroPoetry() {
+  async playIntroPoetry() {
     if (!this.introPoetry) return;
     this.cancelIntroPoetry();
+    const runId = this.poetryRunId;
+
+    const preloadPromise = this._preloadBlessingFonts(this.blessing);
+    const fontReady = await this._waitForBlessingFonts(this.blessing, 2200);
+    if (runId !== this.poetryRunId || !this.introPoetry) return;
+
+    this.introPoetry.classList.toggle('poetry-font-ready', fontReady);
+    if (!fontReady) {
+      preloadPromise.then((ready) => {
+        if (
+          ready &&
+          runId === this.poetryRunId &&
+          this.introPoetry &&
+          !this.introPoetry.classList.contains('hidden') &&
+          !this.introPoetry.classList.contains('is-fading')
+        ) {
+          this.introPoetry.classList.add('poetry-font-ready');
+        }
+      });
+    }
 
     const schedule = (fn, delay) => {
       const id = setTimeout(fn, delay);
