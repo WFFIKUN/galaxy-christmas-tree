@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTreeShare, readTreeShare, treeShareUrl } from '../src/storage/TreeShare.js';
-import { sanitizeManifest } from '../supabase/functions/tree-share/validation.mjs';
+import { sanitizeManifest, validateJpeg } from '../supabase/functions/tree-share/validation.mjs';
 import { handleTreeShareAction } from '../supabase/functions/tree-share/handler.mjs';
 
 const VALID_JPEG =
@@ -236,4 +236,123 @@ test('upload skips existing storage object when ready, and repairs missing objec
   );
   assert.equal(reused.reused, true);
   assert.equal(uploadCalls, 1);
+});
+
+function buildSegment(marker, payload) {
+  const length = payload.length + 2;
+  return [0xff, marker, (length >> 8) & 0xff, length & 0xff, ...payload];
+}
+
+function buildDqt(tableId = 0) {
+  return buildSegment(0xdb, [tableId, ...new Array(64).fill(16)]);
+}
+
+function buildDht(tableClass, tableId) {
+  const counts = new Array(16).fill(0);
+  counts[0] = 1;
+  return buildSegment(0xc4, [(tableClass << 4) | tableId, ...counts, 0x00]);
+}
+
+function buildSof(marker, { width = 10, height = 10, quantizer = 0 } = {}) {
+  return buildSegment(marker, [
+    8,
+    (height >> 8) & 0xff,
+    height & 0xff,
+    (width >> 8) & 0xff,
+    width & 0xff,
+    1,
+    1,
+    0x11,
+    quantizer,
+  ]);
+}
+
+function buildSos({ table = 0x00, ss = 0, se = 63, ahAl = 0 } = {}) {
+  return buildSegment(0xda, [1, 1, table, ss, se, ahAl]);
+}
+
+function toJpegDataUrl(bytes) {
+  return 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64');
+}
+
+test('validateJpeg accepts SOF0 before DQT and trailing 0xFF fill bytes before EOI', async () => {
+  const sofBeforeDqt = toJpegDataUrl([
+    0xff, 0xd8,
+    ...buildSof(0xc0),
+    ...buildDqt(0),
+    ...buildDht(0, 0),
+    ...buildDht(1, 0),
+    ...buildSos(),
+    0x00, 0x00,
+    0xff, 0xd9,
+  ]);
+  const res1 = await validateJpeg(sofBeforeDqt);
+  assert.ok(res1.bytes instanceof Uint8Array);
+  assert.match(res1.sha256, /^[a-f0-9]{64}$/);
+
+  const withFillBeforeEoi = toJpegDataUrl([
+    0xff, 0xd8,
+    ...buildDqt(0),
+    ...buildSof(0xc0),
+    ...buildDht(0, 0),
+    ...buildDht(1, 0),
+    ...buildSos(),
+    0x00, 0xff, 0xff, 0xd9,
+  ]);
+  const res2 = await validateJpeg(withFillBeforeEoi);
+  assert.ok(res2.bytes.length > 0);
+});
+
+test('validateJpeg accepts progressive JPEG (SOF2) partial DC-only and AC-only scans', async () => {
+  const progressive = toJpegDataUrl([
+    0xff, 0xd8,
+    ...buildDqt(0),
+    ...buildSof(0xc2),
+    ...buildDht(0, 0),
+    ...buildSos({ table: 0x00, ss: 0, se: 0, ahAl: 0 }),
+    0x00,
+    ...buildDht(1, 0),
+    ...buildSos({ table: 0x00, ss: 1, se: 63, ahAl: 0 }),
+    0x00,
+    0xff, 0xd9,
+  ]);
+  const res = await validateJpeg(progressive);
+  assert.ok(res.bytes.length > 0);
+});
+
+test('validateJpeg rejects missing DQT before SOS, quantizer > 3, and dimensions > 900px', async () => {
+  const missingDqt = toJpegDataUrl([
+    0xff, 0xd8,
+    ...buildSof(0xc0),
+    ...buildDht(0, 0),
+    ...buildDht(1, 0),
+    ...buildSos(),
+    0x00,
+    0xff, 0xd9,
+  ]);
+  await assert.rejects(validateJpeg(missingDqt), /JPEG 扫描组件无效/);
+
+  const invalidQuantizer = toJpegDataUrl([
+    0xff, 0xd8,
+    ...buildDqt(0),
+    ...buildSof(0xc0, { quantizer: 4 }),
+    ...buildDht(0, 0),
+    ...buildDht(1, 0),
+    ...buildSos(),
+    0x00,
+    0xff, 0xd9,
+  ]);
+  await assert.rejects(validateJpeg(invalidQuantizer), /JPEG 图像组件无效/);
+
+  const oversized = toJpegDataUrl([
+    0xff, 0xd8,
+    ...buildDqt(0),
+    ...buildSof(0xc0, { width: 901, height: 100 }),
+    ...buildDht(0, 0),
+    ...buildDht(1, 0),
+    ...buildSos(),
+    0x00,
+    0xff, 0xd9,
+  ]);
+  await assert.rejects(validateJpeg(oversized), /照片尺寸需在 900px 以内/);
 });

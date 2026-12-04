@@ -138,17 +138,22 @@ export async function validateJpeg(dataUrl) {
   }
 
   let offset = 2;
-  let frame = false;
+  let frame = 0;
   let scan = false;
-  const components = new Set();
+  const components = new Map();
   const quantizers = new Set();
   const huffman = new Set();
 
   while (offset < bytes.length - 2) {
     if (bytes[offset++] !== 255) throw new Error('JPEG 段无效');
-    while (bytes[offset] === 255) offset++;
+    while (offset < bytes.length && bytes[offset] === 255) offset++;
     const marker = bytes[offset++];
-    if (marker === 0 || marker === 216 || marker === 217) throw new Error('JPEG 段无效');
+    if (marker === 217 && offset === bytes.length) break;
+    if (marker === 0 || marker === 216 || marker === 217 || marker === undefined) {
+      throw new Error('JPEG 段无效');
+    }
+    if (marker === 1 || (marker >= 208 && marker <= 215)) continue;
+    if (offset + 2 > bytes.length - 2) throw new Error('JPEG 段已截断');
     const length = (bytes[offset] << 8) | bytes[offset + 1];
     if (length < 2 || offset + length > bytes.length - 2) throw new Error('JPEG 段已截断');
 
@@ -201,19 +206,20 @@ export async function validateJpeg(dataUrl) {
         const start = offset + 8 + i * 3;
         const id = bytes[start];
         const sampling = bytes[start + 1];
+        const quantizer = bytes[start + 2];
         if (
           components.has(id) ||
           !(sampling >> 4) ||
           (sampling >> 4) > 4 ||
           !(sampling & 15) ||
           (sampling & 15) > 4 ||
-          !quantizers.has(bytes[start + 2])
+          quantizer > 3
         ) {
           throw new Error('JPEG 图像组件无效');
         }
-        components.add(id);
+        components.set(id, quantizer);
       }
-      frame = true;
+      frame = marker;
     }
 
     if (marker === 218) {
@@ -222,14 +228,22 @@ export async function validateJpeg(dataUrl) {
       if (!frame || !count || count > components.size || length !== 6 + 2 * count) {
         throw new Error('JPEG 扫描段无效');
       }
+      const ss = bytes[offset + 3 + count * 2];
+      const se = bytes[offset + 4 + count * 2];
+      const ah = bytes[offset + 5 + count * 2] >> 4;
+      if (ss > se || se > 63) throw new Error('JPEG 扫描段无效');
+      const needsDc = frame !== 194 || (ss === 0 && ah === 0);
+      const needsAc = frame !== 194 || se > 0;
       for (let i = 0; i < count; i++) {
         const id = bytes[offset + 3 + i * 2];
         const table = bytes[offset + 4 + i * 2];
+        const quantizer = components.get(id);
         if (
-          !components.has(id) ||
+          quantizer === undefined ||
+          !quantizers.has(quantizer) ||
           seen.has(id) ||
-          !huffman.has(table >> 4) ||
-          !huffman.has(16 + (table & 15))
+          (needsDc && !huffman.has(table >> 4)) ||
+          (needsAc && !huffman.has(16 + (table & 15)))
         ) {
           throw new Error('JPEG 扫描组件无效');
         }
@@ -239,10 +253,20 @@ export async function validateJpeg(dataUrl) {
       offset += length;
       while (offset < bytes.length - 2) {
         if (bytes[offset] === 255) {
-          const next = bytes[offset + 1];
-          if (next === 0 || (next >= 208 && next <= 215)) {
+          let nextIndex = offset + 1;
+          while (nextIndex < bytes.length && bytes[nextIndex] === 255) nextIndex++;
+          const next = bytes[nextIndex];
+          if (next === 0 && nextIndex === offset + 1) {
             offset += 2;
             continue;
+          }
+          if (next >= 208 && next <= 215) {
+            offset = nextIndex + 1;
+            continue;
+          }
+          if (next === 217 && nextIndex === bytes.length - 1) {
+            offset = bytes.length - 2;
+            break;
           }
           break;
         }
@@ -255,5 +279,8 @@ export async function validateJpeg(dataUrl) {
   }
 
   if (!frame || !scan) throw new Error('JPEG 缺少图像内容');
+  for (const quantizer of components.values()) {
+    if (!quantizers.has(quantizer)) throw new Error('JPEG 图像组件无效');
+  }
   return { bytes, sha256: await hash(bytes) };
 }
