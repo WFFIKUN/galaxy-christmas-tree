@@ -697,6 +697,9 @@ select:focus-visible,
   border-radius: 12px;
   border: 1px solid rgba(255, 232, 204, 0.22);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  -webkit-touch-callout: default;
+  -webkit-user-select: auto;
+  user-select: auto;
 }
 
 .tree-share-link {
@@ -980,6 +983,13 @@ body.intro-pending .hint {
   }
 }
 
+body.gesture-active .toolbar,
+body.gesture-active .toolbar-restore {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(14, 10, 20, 0.88);
+}
+
 /* 手势捏取照片时的可视化金色准星光圈（参考图 2） */
 .hand-reticle {
   position: fixed;
@@ -988,6 +998,7 @@ body.intro-pending .hint {
   z-index: 5;
   width: 14px;
   height: 14px;
+  scale: 1;
   border-radius: 50%;
   border: 1.5px solid #fff3c4;
   background: rgba(8, 5, 14, 0.42);
@@ -996,10 +1007,9 @@ body.intro-pending .hint {
     0 0 14px rgba(255, 200, 95, 0.45),
     inset 0 0 4px rgba(255, 232, 150, 0.45);
   pointer-events: none;
-  will-change: transform, width, height;
+  will-change: transform, scale;
   transition:
-    width 0.14s ease,
-    height 0.14s ease,
+    scale 0.14s ease,
     border-color 0.14s ease,
     box-shadow 0.14s ease,
     opacity 0.16s ease;
@@ -1020,8 +1030,7 @@ body.intro-pending .hint {
 }
 
 .hand-reticle.is-locked {
-  width: 17px;
-  height: 17px;
+  scale: 1.22;
   border-color: #ffffff;
   box-shadow:
     0 0 10px rgba(255, 236, 165, 1),
@@ -1034,7 +1043,6 @@ body.intro-pending .hint {
 }
 
 .hand-reticle.is-pinching {
-  width: 10px;
-  height: 10px;
+  scale: 0.72;
   border-width: 2px;
 }

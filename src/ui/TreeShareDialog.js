@@ -36,6 +36,69 @@ function saveSharerName(name) {
   }
 }
 
+export function isMobileDevice(win = globalThis.window, nav = globalThis.navigator) {
+  const ua = nav?.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|MicroMessenger/i.test(ua)) return true;
+  return Boolean(win?.matchMedia?.('(pointer: coarse)')?.matches);
+}
+
+function canvasToBlob(canvas, type, quality) {
+  if (!canvas?.toBlob) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob || null), type, quality);
+  });
+}
+
+export function canShareImageFile(file, nav = globalThis.navigator) {
+  if (!file || typeof nav?.share !== 'function') return false;
+  if (typeof nav.canShare !== 'function') return true;
+  try {
+    return Boolean(nav.canShare({ files: [file] }));
+  } catch {
+    return false;
+  }
+}
+
+export function savePosterImage({
+  blob,
+  file,
+  filename,
+  mobile = isMobileDevice(),
+  nav = globalThis.navigator,
+  doc = globalThis.document,
+  urlApi = globalThis.URL,
+}) {
+  if (mobile) {
+    if (canShareImageFile(file, nav)) {
+      const sharePromise = nav.share({ files: [file] });
+      return Promise.resolve(sharePromise).then(
+        () => ({ outcome: 'shared', message: '已调起系统保存，请在相册中查看海报照片。' }),
+        (err) =>
+          err?.name === 'AbortError'
+            ? { outcome: 'cancelled', message: '已取消系统保存，也可直接长按上方海报选择「存储到照片」。' }
+            : { outcome: 'long-press', message: '当前浏览器不支持一键存相册，请直接长按上方海报选择「存储到照片 / 保存图片」。' }
+      );
+    }
+    return Promise.resolve({
+      outcome: 'long-press',
+      message: '请直接长按上方海报照片，选择「保存到相册 / 存储到照片」。',
+    });
+  }
+
+  if (!blob) {
+    return Promise.resolve({ outcome: 'error', message: '海报导出失败，请右键海报保存' });
+  }
+  const href = urlApi.createObjectURL(blob);
+  const a = doc.createElement('a');
+  a.href = href;
+  a.download = filename;
+  doc.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => urlApi.revokeObjectURL(href), 15000);
+  return Promise.resolve({ outcome: 'downloaded', message: '海报已开始下载。' });
+}
+
 export class TreeShareDialog {
   constructor(getTree) {
     this.getTree = getTree;
@@ -64,11 +127,7 @@ export class TreeShareDialog {
   selectPhotos() {
     this.open('分享圣诞树');
     const tree = this.getTree();
-    if (!tree.photos.length) {
-      this.status.textContent = '请先上传照片，再生成分享二维码。';
-      return;
-    }
-    const note = element('p', '选中的照片、当前主题和祝福将一起生成分享海报。拿到链接或二维码的人都能查看。', 'photo-modal-tip');
+    const note = element('p', '当前主题、祝福语和选中的照片（可选）将一起生成分享海报。拿到链接或二维码的人都能查看。', 'photo-modal-tip');
     const sharerField = element('label', '', 'blessing-field');
     sharerField.append(element('span', '分享者署名（选填，将印在海报上）'));
     const sharerInput = element('input', '', 'blessing-input');
@@ -123,12 +182,23 @@ export class TreeShareDialog {
     }, 'tool-btn active');
     const update = () => {
       const count = choices.filter((choice) => choice.checked).length;
-      this.status.textContent = '已选 ' + count + ' 张 · 每份最多 ' + MAX_SHARE_PHOTOS + ' 张';
-      submit.disabled = !count || count > MAX_SHARE_PHOTOS;
+      if (!tree.photos.length) {
+        this.status.textContent = '当前未上传照片 · 可直接分享圣诞树与冬日祝福';
+      } else if (!count) {
+        this.status.textContent = '已选 0 张照片 · 将仅分享圣诞树与冬日祝福';
+      } else {
+        this.status.textContent = '已选 ' + count + ' 张 · 每份最多 ' + MAX_SHARE_PHOTOS + ' 张';
+      }
+      submit.textContent = count > 0 ? '上传并生成分享海报' : '生成分享海报';
+      submit.disabled = count > MAX_SHARE_PHOTOS;
     };
     grid.addEventListener('change', update);
     actions.append(submit);
-    this.content.append(note, sharerField, grid, actions);
+    if (tree.photos.length) {
+      this.content.append(note, sharerField, grid, actions);
+    } else {
+      this.content.append(note, sharerField, actions);
+    }
     update();
   }
 
@@ -168,28 +238,48 @@ export class TreeShareDialog {
         photoCount: meta.photoCount ?? tree.photos.length,
         shareUrl: url,
       });
+      const mobile = isMobileDevice();
+      const mimeType = mobile ? 'image/jpeg' : 'image/png';
+      const quality = mobile ? 0.95 : undefined;
+      const filename = mobile ? '星河圣诞树分享海报.jpg' : '星河圣诞树分享海报.png';
+
       const image = element('img', '', 'tree-share-poster');
-      image.src = canvas.toDataURL('image/png');
+      image.src = canvas.toDataURL(mimeType, quality);
       image.alt = '星河圣诞树分享海报';
-      const saveBtn = button('保存海报', () => {
-        canvas.toBlob((blob) => {
-          if (!blob) {
-            this.status.textContent = '海报导出失败，请长按或右键海报保存';
-            return;
-          }
-          const href = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = href;
-          a.download = '星河圣诞树分享海报.png';
-          document.body.append(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(href), 15000);
-        }, 'image/png');
+
+      const posterBlob = await canvasToBlob(canvas, mimeType, quality);
+      const posterFile =
+        posterBlob && typeof File !== 'undefined'
+          ? new File([posterBlob], filename, { type: mimeType })
+          : null;
+      const mobileCanShare = mobile && canShareImageFile(posterFile);
+      const saveLabel = !mobile ? '保存海报' : mobileCanShare ? '保存到相册' : '长按海报存相册';
+
+      const saveBtn = button(saveLabel, async () => {
+        const result = await savePosterImage({
+          blob: posterBlob,
+          file: posterFile,
+          filename,
+          mobile,
+        });
+        this.status.textContent = result.message;
+        if (result.outcome === 'long-press') {
+          image.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        }
       }, 'tool-btn active');
+
       note.after(image);
       actions.prepend(saveBtn);
-      this.status.textContent = '分享海报已生成，保存后发给好友扫码即可观赏。';
+      if (mobile) {
+        note.textContent = mobileCanShare
+          ? '点击「保存到相册」后在系统弹窗中选择「存储图像」，或长按海报保存为照片。'
+          : '请直接长按上方海报照片，选择「保存到相册 / 存储到照片」。';
+        this.status.textContent = mobileCanShare
+          ? '海报照片已生成，点击「保存到相册」或长按图片即可存入相册。'
+          : '海报照片已生成，请长按上方图片保存到相册。';
+      } else {
+        this.status.textContent = '分享海报已生成，保存后发给好友扫码即可观赏。';
+      }
     } catch {
       this.status.textContent = '海报生成失败，仍可复制下方链接分享。';
     }

@@ -33,10 +33,8 @@ export function sanitizeManifest(value, shareId) {
     !value ||
     typeof value !== 'object' ||
     !Array.isArray(value.photos) ||
-    !value.photos.length ||
     value.photos.length > MAX_PHOTOS ||
     !Array.isArray(value.files) ||
-    !value.files.length ||
     value.files.length > MAX_PHOTOS
   ) {
     throw new Error('分享照片清单无效或超过 60 张上限');

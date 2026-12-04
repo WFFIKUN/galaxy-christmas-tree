@@ -46,6 +46,7 @@ export class HandController {
     this.lastLabelText = '';
     this.lastLabelDetected = null;
 
+    this.previewVisible = true;
     this.handState = {
       detected: false,
       x: 0,
@@ -56,12 +57,21 @@ export class HandController {
       ndcY: 0,
       pinching: false,
       zoomFactor: null,
+      version: 0,
     };
 
     this.mobile =
       window.matchMedia('(pointer: coarse)').matches ||
       Math.min(window.innerWidth, window.innerHeight) < 650;
-    this.adaptiveInterval = this.mobile ? 110 : 85;
+    this.adaptiveInterval = this.mobile ? 140 : 100;
+  }
+
+  setPreviewVisible(visible) {
+    this.previewVisible = Boolean(visible);
+    if (!this.previewVisible && this.hadSkeleton && this.previewCanvas && this.previewCtx) {
+      this.previewCtx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
+      this.hadSkeleton = false;
+    }
   }
 
   async toggle() {
@@ -86,9 +96,9 @@ export class HandController {
 
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 256, max: 320 },
-          height: { ideal: 192, max: 240 },
-          frameRate: { ideal: 15, max: 20 },
+          width: { ideal: 160, max: 200 },
+          height: { ideal: 120, max: 160 },
+          frameRate: { ideal: 12, max: 15 },
           facingMode: 'user',
         },
         audio: false,
@@ -243,12 +253,14 @@ export class HandController {
         const t0 = performance.now();
         const res = this.handLandmarker.detectForVideo(this.video, now);
         const inferMs = performance.now() - t0;
-        const baseInterval = this.mobile ? 110 : 85;
-        this.adaptiveInterval = Math.min(180, Math.max(baseInterval, inferMs * 3.2));
+        const baseInterval = this.mobile ? 140 : 100;
+        this.adaptiveInterval = Math.min(240, Math.max(baseInterval, inferMs * 3.5));
 
         const landmarks = res?.landmarks?.[0] || null;
         this._processLandmarks(landmarks, now);
-        this._drawSkeleton(landmarks);
+        if (this.previewVisible) {
+          this._drawSkeleton(landmarks);
+        }
       } catch (e) {
         console.warn('Hand detection error:', e);
       }
@@ -264,6 +276,7 @@ export class HandController {
       this.handState.detected = false;
       this.handState.pinching = false;
       this.handState.zoomFactor = null;
+      this.handState.version += 1;
       this.smoothedPalmSpan = null;
       this.pendingMode = null;
       this.isPinching = false;
@@ -310,6 +323,7 @@ export class HandController {
     this.handState.ndcX = this.handState.pointerX * 2 - 1;
     this.handState.ndcY = 1 - this.handState.pointerY * 2;
     this.handState.pinching = pinchRatio < 0.36;
+    this.handState.version += 1;
 
     // 计算不受握拳/张掌/捏合影响的手掌刚性骨架尺寸，估算手距离摄像头的远近
     const aspect =
@@ -437,13 +451,14 @@ export class HandController {
     this.handState.detected = false;
     this.handState.pinching = false;
     this.handState.zoomFactor = null;
+    this.handState.version += 1;
     this.smoothedPalmSpan = null;
     this.isPinching = false;
     this.pinchReleaseSince = 0;
     this.hadSkeleton = false;
     this.lastLabelText = '';
     this.lastLabelDetected = null;
-    this.adaptiveInterval = this.mobile ? 110 : 85;
+    this.adaptiveInterval = this.mobile ? 140 : 100;
 
     if (this.stream) {
       for (const track of this.stream.getTracks()) {

@@ -63,7 +63,7 @@ export function treeShareUrl(shareId, address = location.href) {
 export async function readTreeShare(shareId, { request = requestTreeShare } = {}) {
   if (!uuid.test(shareId)) throw new Error('分享链接无效，请扫描完整的二维码');
   const { snapshot } = await request({ action: 'read', shareId });
-  if (!snapshot?.photos?.length || snapshot.photos.some((photo) => !photo.url)) {
+  if (!Array.isArray(snapshot?.photos) || snapshot.photos.some((photo) => !photo.url)) {
     throw new Error('这份分享的照片暂时无法读取');
   }
   return snapshot;
@@ -77,14 +77,14 @@ async function compressTreePhoto(url) {
   return dataUrl;
 }
 
-export async function createTreeShare({ greeting, blessing, themeId, photos }, {
+export async function createTreeShare({ greeting, blessing, themeId, photos = [] }, {
   storage = localStorage,
   compress = compressTreePhoto,
   request = requestTreeShare,
   onProgress = () => {},
 } = {}) {
-  if (!photos.length || photos.length > MAX_SHARE_PHOTOS) {
-    throw new Error('请选择 1–60 张照片');
+  if (!Array.isArray(photos) || photos.length > MAX_SHARE_PHOTOS) {
+    throw new Error('最多选择 60 张照片');
   }
   const manifest = { greeting, blessing, themeId, photos: [], files: [] };
   const images = new Map();

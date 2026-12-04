@@ -103,6 +103,9 @@ export class Experience {
     this.modeBeforeFocus = 'TREE';
     this.focusedPhotoId = null;
     this.hoveredPhotoId = null;
+    this.gesturePerformanceMode = false;
+    this._lastHandHoverVersion = -1;
+    this._lastHoverCheckTs = 0;
     this.scatterFactor = 0;
     this.autoRotate = true;
 
@@ -447,7 +450,15 @@ export class Experience {
     );
 
     if (showReticle) {
-      this.hoveredPhotoId = this.resolvePhotoAtNDC(hand.ndcX, hand.ndcY, 0.24);
+      const now = performance.now();
+      if (
+        hand.version !== this._lastHandHoverVersion ||
+        now - this._lastHoverCheckTs >= 90
+      ) {
+        this._lastHandHoverVersion = hand.version;
+        this._lastHoverCheckTs = now;
+        this.hoveredPhotoId = this.resolvePhotoAtNDC(hand.ndcX, hand.ndcY, 0.24);
+      }
       this.onReticleUpdate({
         visible: true,
         x: hand.pointerX,
@@ -457,6 +468,7 @@ export class Experience {
       });
     } else {
       this.hoveredPhotoId = null;
+      this._lastHandHoverVersion = -1;
       this.onReticleUpdate({ visible: false });
     }
 
@@ -627,17 +639,28 @@ export class Experience {
     this.camera.lookAt(0, targetY, 0);
   }
 
+  setGesturePerformanceMode(active) {
+    const next = Boolean(active);
+    if (this.gesturePerformanceMode === next) return;
+    this.gesturePerformanceMode = next;
+    this._resize();
+  }
+
   _resize() {
     const rect = this.canvas.getBoundingClientRect();
     const cssW = Math.max(1, rect.width || window.innerWidth);
     const cssH = Math.max(1, rect.height || window.innerHeight);
 
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
-    const dpr = Math.min(window.devicePixelRatio || 1, this.mobile ? Math.min(1.2, preset.maxDpr) : preset.maxDpr);
+    let dpr = Math.min(window.devicePixelRatio || 1, this.mobile ? Math.min(1.2, preset.maxDpr) : preset.maxDpr);
+    let maxDim = this.mobile ? 960 : preset.maxDim;
+    if (this.gesturePerformanceMode) {
+      dpr = Math.min(dpr, this.mobile ? 0.95 : 1.15);
+      maxDim = Math.min(maxDim, this.mobile ? 760 : 1280);
+    }
 
     let w = Math.max(1, Math.round(cssW * dpr));
     let h = Math.max(1, Math.round(cssH * dpr));
-    const maxDim = this.mobile ? 960 : preset.maxDim;
     const capScale = Math.min(1, maxDim / Math.max(w, h));
     w = Math.max(1, Math.round(w * capScale));
     h = Math.max(1, Math.round(h * capScale));

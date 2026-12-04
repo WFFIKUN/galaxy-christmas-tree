@@ -184,11 +184,21 @@ export async function renderTreeSharePoster({
 
   ctx.fillStyle = 'rgba(246, 232, 218, 0.78)';
   ctx.font = '24px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.fillText('旋转赏树 · 星云看照片 · 读冬日祝福', 396, 1276, W - 456);
+  ctx.fillText(
+    photoCount > 0 ? '旋转赏树 · 星云看照片 · 读冬日祝福' : '旋转赏树 · 赏星河粒子 · 读冬日祝福',
+    396,
+    1276,
+    W - 456
+  );
 
   ctx.fillStyle = 'rgba(246, 232, 218, 0.56)';
   ctx.font = '21px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
-  ctx.fillText(`${theme.name} · 共 ${photoCount} 张星河照片`, 396, 1324, W - 456);
+  ctx.fillText(
+    photoCount > 0 ? `${theme.name} · 共 ${photoCount} 张星河照片` : `${theme.name} · 专属星河祝福`,
+    396,
+    1324,
+    W - 456
+  );
 
   return canvas;
 }

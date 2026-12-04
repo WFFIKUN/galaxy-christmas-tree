@@ -33,7 +33,7 @@ create table if not exists public.tree_share_sessions (
   owner_id uuid not null,
   management_hash text not null,
   manifest jsonb not null,
-  total_bytes bigint not null check (total_bytes between 1 and 20000000),
+  total_bytes bigint not null check (total_bytes between 0 and 20000000),
   state text not null default 'draft' check (state in ('draft', 'published', 'cancelled', 'retired')),
   last_active timestamptz not null default now()
 );
@@ -329,10 +329,13 @@ begin
           s.management_hash,
           s.manifest || jsonb_build_object(
             'objects',
-            (select jsonb_object_agg(r.file_id, x.storage_path)
-             from public.tree_share_object_refs r
-             join public.tree_share_objects x on x.id = r.object_id
-             where r.session_id = sid)
+            coalesce(
+              (select jsonb_object_agg(r.file_id, x.storage_path)
+               from public.tree_share_object_refs r
+               join public.tree_share_objects x on x.id = r.object_id
+               where r.session_id = sid),
+              '{}'::jsonb
+            )
           )
         )
         on conflict (share_id) do update

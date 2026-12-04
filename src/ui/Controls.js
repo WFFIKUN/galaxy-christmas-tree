@@ -53,6 +53,9 @@ export class Controls {
     this.btnCamCollapse = document.getElementById('btn-cam-collapse');
     this.btnCamClose = document.getElementById('btn-cam-close');
     this.camCollapsed = false;
+    this.viewportW = window.innerWidth;
+    this.viewportH = window.innerHeight;
+    this._lastReticle = { visible: false, px: -1, py: -1, locked: false, pinching: false };
     this.gestureBadge = document.getElementById('gesture-badge');
     this.camProgress = document.getElementById('cam-progress');
     this.camProgressBar = document.getElementById('cam-progress-bar');
@@ -341,7 +344,9 @@ export class Controls {
 
   _initHintText() {
     const update = () => {
-      const compact = this.experience.mobile || window.innerWidth <= 820;
+      this.viewportW = window.innerWidth;
+      this.viewportH = window.innerHeight;
+      const compact = this.experience.mobile || this.viewportW <= 820;
       if (compact) {
         this.hintEl.textContent = this.shared
           ? '单指旋转 · 双指缩放 · 点击撒星光/照片'
@@ -466,6 +471,7 @@ export class Controls {
   setCamCollapsed(collapsed) {
     this.camCollapsed = Boolean(collapsed);
     this.camHud?.classList.toggle('is-collapsed', this.camCollapsed);
+    this.handController?.setPreviewVisible(!this.camCollapsed);
     if (this.btnCamCollapse) {
       this.btnCamCollapse.textContent = this.camCollapsed ? '展开' : '收起';
       this.btnCamCollapse.setAttribute('aria-label', this.camCollapsed ? '展开摄像头画面' : '收起摄像头画面');
@@ -473,8 +479,13 @@ export class Controls {
   }
 
   handleCamState({ active, loading, message, error, progress }) {
-    this.btnCam.classList.toggle('active', active);
-    if (!active) {
+    const isActive = Boolean(active);
+    this.btnCam.classList.toggle('active', isActive);
+    document.body.classList.toggle('gesture-active', isActive);
+    this.experience.setGesturePerformanceMode(isActive);
+    if (isActive) {
+      this.handController?.setPreviewVisible(!this.camCollapsed);
+    } else {
       this.updateReticle({ visible: false });
     }
     if (active || loading || error) {
@@ -515,17 +526,38 @@ export class Controls {
 
   updateReticle({ visible, x = 0.5, y = 0.5, locked = false, pinching = false }) {
     if (!this.handReticle) return;
+    const prev = this._lastReticle;
     if (!visible) {
+      if (!prev.visible) return;
+      prev.visible = false;
+      prev.locked = false;
+      prev.pinching = false;
       this.handReticle.classList.add('hidden');
       this.handReticle.classList.remove('is-locked', 'is-pinching');
       return;
     }
-    this.handReticle.classList.remove('hidden');
-    this.handReticle.classList.toggle('is-locked', Boolean(locked));
-    this.handReticle.classList.toggle('is-pinching', Boolean(pinching));
-    const px = Math.round(x * window.innerWidth);
-    const py = Math.round(y * window.innerHeight);
-    this.handReticle.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%)`;
+
+    if (!prev.visible) {
+      this.handReticle.classList.remove('hidden');
+    }
+    const nextLocked = Boolean(locked);
+    if (nextLocked !== prev.locked) {
+      this.handReticle.classList.toggle('is-locked', nextLocked);
+      prev.locked = nextLocked;
+    }
+    const nextPinching = Boolean(pinching);
+    if (nextPinching !== prev.pinching) {
+      this.handReticle.classList.toggle('is-pinching', nextPinching);
+      prev.pinching = nextPinching;
+    }
+    const px = Math.round(x * this.viewportW);
+    const py = Math.round(y * this.viewportH);
+    if (!prev.visible || px !== prev.px || py !== prev.py) {
+      this.handReticle.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%)`;
+      prev.px = px;
+      prev.py = py;
+    }
+    prev.visible = true;
   }
 
   _beginEditGreeting() {

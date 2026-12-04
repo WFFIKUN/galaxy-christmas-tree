@@ -139,18 +139,26 @@ export async function handleTreeShareAction(input, db, sourceHash = '') {
     const snapshot = data.snapshot;
     const objects = snapshot?.objects || {};
     const photoRefs = Array.isArray(snapshot?.photos) ? snapshot.photos : [];
-    const paths = [...new Set(photoRefs.map((p) => objects[p.fileId]))];
-    if (!paths.length || paths.some((p) => typeof p !== 'string')) {
-      throw new ShareError('照片暂时无法读取，请重试', 503);
+    let photos = [];
+    if (photoRefs.length > 0) {
+      const paths = [...new Set(photoRefs.map((p) => objects[p.fileId]))];
+      if (paths.some((p) => typeof p !== 'string')) {
+        throw new ShareError('照片暂时无法读取，请重试', 503);
+      }
+
+      const bucket = db.storage.from(BUCKET);
+      const { data: urls, error: signError } = await bucket.createSignedUrls(paths, 3600);
+      if (signError || !urls || urls.some((u) => u.error || !u.signedUrl)) {
+        throw new ShareError('照片暂时无法读取，请重试', 503);
+      }
+
+      const urlMap = new Map(urls.map((u) => [u.path, u.signedUrl]));
+      photos = photoRefs.map((p, index) => ({
+        id: `${p.fileId}-${index}`,
+        url: urlMap.get(objects[p.fileId]),
+      }));
     }
 
-    const bucket = db.storage.from(BUCKET);
-    const { data: urls, error: signError } = await bucket.createSignedUrls(paths, 3600);
-    if (signError || !urls || urls.some((u) => u.error || !u.signedUrl)) {
-      throw new ShareError('照片暂时无法读取，请重试', 503);
-    }
-
-    const urlMap = new Map(urls.map((u) => [u.path, u.signedUrl]));
     return {
       updatedAt: data.updated_at,
       snapshot: {
@@ -158,10 +166,7 @@ export async function handleTreeShareAction(input, db, sourceHash = '') {
         greeting: snapshot.greeting || 'Merry Christmas',
         blessing: snapshot.blessing || { to: '', lines: [] },
         themeId: snapshot.themeId || 'pinkGold',
-        photos: photoRefs.map((p, index) => ({
-          id: `${p.fileId}-${index}`,
-          url: urlMap.get(objects[p.fileId]),
-        })),
+        photos,
       },
     };
   }
@@ -218,10 +223,12 @@ export async function handleTreeShareAction(input, db, sourceHash = '') {
     if (!validKey(sourceHash)) {
       throw new ShareError('分享服务暂时不可用', 503);
     }
+    const cleanManifest = sanitizeManifest(input.manifest, input.shareId);
     const result = await rpcTransaction(db, 'begin', {
       ...auth,
       targetId: input.targetId || input.shareId,
-      manifest: sanitizeManifest(input.manifest, input.shareId),
+      // 兼容线上旧库 tree_share_sessions.total_bytes >= 1 约束（配额按 files 扣减，0 照片实际占 0 字节）
+      manifest: { ...cleanManifest, totalBytes: cleanManifest.totalBytes || 1 },
       sourceHash,
     });
 

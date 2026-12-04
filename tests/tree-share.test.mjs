@@ -356,3 +356,94 @@ test('validateJpeg rejects missing DQT before SOS, quantizer > 3, and dimensions
   ]);
   await assert.rejects(validateJpeg(oversized), /照片尺寸需在 900px 以内/);
 });
+
+test('shares and reads a tree cleanly with zero photos', async () => {
+  const calls = [];
+  const request = async (input) => {
+    calls.push(input);
+    if (input.action === 'begin') {
+      const manifest = sanitizeManifest(input.manifest, input.shareId);
+      assert.equal(manifest.photos.length, 0);
+      assert.equal(manifest.files.length, 0);
+      assert.equal(manifest.totalBytes, 0);
+      return { uploadedIds: [] };
+    }
+    if (input.action === 'finish') return { shareId: input.shareId };
+    if (input.action === 'read') {
+      return {
+        snapshot: {
+          version: 1,
+          greeting,
+          blessing: snapshot.blessing,
+          themeId: 'auroraIce',
+          photos: [],
+        },
+      };
+    }
+  };
+
+  const shareId = await createTreeShare({ ...snapshot, photos: [] }, {
+    ...settings, storage: newStorage(), request,
+  });
+  assert.deepEqual(calls.map((c) => c.action), ['begin', 'finish']);
+
+  const read = await readTreeShare(shareId, { request });
+  assert.deepEqual(read.photos, []);
+});
+
+test('handleTreeShareAction read with zero photos returns empty photos without signing URLs', async () => {
+  const shareId = '95c39200-6ebb-4ee8-8fd1-fc323b236d3b';
+  let signedCalled = false;
+  const db = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        async maybeSingle() {
+          return {
+            data: {
+              updated_at: '2026-12-04T00:00:00Z',
+              snapshot: {
+                version: 1,
+                greeting: 'Hi',
+                blessing: { to: '', lines: [] },
+                themeId: 'classicEmerald',
+                photos: [],
+                objects: {},
+              },
+            },
+            error: null,
+          };
+        },
+      };
+    },
+    storage: {
+      from() {
+        return {
+          async createSignedUrls() {
+            signedCalled = true;
+            throw new Error('should not be called');
+          },
+        };
+      },
+    },
+  };
+
+  const result = await handleTreeShareAction({ action: 'read', shareId }, db);
+  assert.equal(signedCalled, false);
+  assert.deepEqual(result.snapshot.photos, []);
+});
+
+test('sanitizeManifest rejects empty photos paired with non-empty files', () => {
+  assert.throws(
+    () =>
+      sanitizeManifest(
+        {
+          photos: [],
+          files: [{ fileId: 'photo-1', bytes: 100, sha256: 'a'.repeat(64) }],
+        },
+        '95c39200-6ebb-4ee8-8fd1-fc323b236d3b'
+      ),
+    /不符合要求/
+  );
+});
