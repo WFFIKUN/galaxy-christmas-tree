@@ -6,6 +6,15 @@
   <meta name="theme-color" content="#050308" />
   <meta name="referrer" content="no-referrer" />
   <title>Galaxy Christmas Tree · 星河粒子圣诞树</title>
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.1.0/style.css"
+    media="print"
+    onload="this.media='all'"
+  />
+  <noscript>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.1.0/style.css" />
+  </noscript>
 </head>
 <body class="intro-pending">
   <canvas id="scene" aria-label="3D 星河粒子圣诞树交互画布" tabindex="0"></canvas>
@@ -52,7 +61,9 @@
 
     <button id="btn-reset" class="tool-btn" title="重置视角 (R)" aria-label="重置相机视角">重置</button>
     <button id="btn-full" class="tool-btn" title="切换全屏 (F)" aria-label="切换全屏">全屏</button>
+    <button id="btn-toolbar-hide" class="tool-btn" title="隐藏控制栏 (H)" aria-label="隐藏控制栏">隐藏</button>
   </div>
+  <button id="btn-toolbar-show" class="toolbar-restore hidden" type="button" title="显示控制栏 (H)" aria-label="显示控制栏">显示</button>
 
   <div id="intro-poetry" class="intro-poetry hidden" aria-hidden="true">
     <div id="poetry-letter" class="poetry-letter" title="点击编辑祝福文字">

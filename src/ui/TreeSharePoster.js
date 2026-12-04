@@ -27,7 +27,7 @@ export async function renderTreeSharePoster({
   greeting = 'Merry Christmas',
   blessing = { to: '', lines: [] },
   sharerName = '',
-  themeId = 'pinkGold',
+  themeId = 'classicEmerald',
   photoCount = 0,
   shareUrl,
 }) {
@@ -36,7 +36,7 @@ export async function renderTreeSharePoster({
     await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
   }
 
-  const theme = THEMES[themeId] || THEMES.pinkGold;
+  const theme = THEMES[themeId] || THEMES.classicEmerald;
   const accent = theme.accent || '#f9dda0';
   const textColor = theme.textColor || '#f7e4f0';
   const cleanSharer = String(sharerName || '').trim();

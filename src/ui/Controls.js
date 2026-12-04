@@ -37,6 +37,9 @@ export class Controls {
     this.btnBlessing = document.getElementById('btn-blessing');
     this.btnReset = document.getElementById('btn-reset');
     this.btnFull = document.getElementById('btn-full');
+    this.btnToolbarHide = document.getElementById('btn-toolbar-hide');
+    this.btnToolbarShow = document.getElementById('btn-toolbar-show');
+    this.toolbarHidden = false;
 
     this.photoInput = document.getElementById('photo-input');
     this.photoModal = document.getElementById('photo-modal');
@@ -462,6 +465,12 @@ export class Controls {
     }
   }
 
+  setToolbarHidden(hidden) {
+    this.toolbarHidden = Boolean(hidden);
+    document.body.classList.toggle('toolbar-hidden', this.toolbarHidden);
+    this.btnToolbarShow?.classList.toggle('hidden', !this.toolbarHidden);
+  }
+
   _bindEvents() {
     this.btnRotate.addEventListener('click', () => {
       this.experience.setAutoRotate(!this.experience.autoRotate);
@@ -565,6 +574,8 @@ export class Controls {
     });
 
     this.btnFull.addEventListener('click', () => this._toggleFullscreen());
+    this.btnToolbarHide?.addEventListener('click', () => this.setToolbarHidden(true));
+    this.btnToolbarShow?.addEventListener('click', () => this.setToolbarHidden(false));
 
     this.greetingEl.addEventListener('click', () => this._beginEditGreeting());
     this.greetingEl.addEventListener('blur', () => this._finishEditGreeting(true));
@@ -624,6 +635,8 @@ export class Controls {
         }
       } else if (k === 'f') {
         this._toggleFullscreen();
+      } else if (k === 'h') {
+        this.setToolbarHidden(!this.toolbarHidden);
       }
     });
   }

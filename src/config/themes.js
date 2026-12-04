@@ -115,7 +115,7 @@ export const THEMES = {
   },
 };
 
-export const THEME_ORDER = ['pinkGold', 'auroraIce', 'classicEmerald', 'violetNebula'];
+export const THEME_ORDER = ['classicEmerald', 'pinkGold', 'auroraIce', 'violetNebula'];
 
 export const QUALITY_PRESETS = {
   low: {
