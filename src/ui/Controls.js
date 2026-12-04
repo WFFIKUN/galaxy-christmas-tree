@@ -54,6 +54,8 @@ export class Controls {
     this.btnCamClose = document.getElementById('btn-cam-close');
     this.camCollapsed = false;
     this.gestureBadge = document.getElementById('gesture-badge');
+    this.camProgress = document.getElementById('cam-progress');
+    this.camProgressBar = document.getElementById('cam-progress-bar');
     this.camError = document.getElementById('cam-error');
     this.statusEl = document.getElementById('status');
     this.hintEl = document.getElementById('hint');
@@ -381,7 +383,7 @@ export class Controls {
     }
   }
 
-  handleCamState({ active, loading, message, error }) {
+  handleCamState({ active, loading, message, error, progress }) {
     this.btnCam.classList.toggle('active', active);
     if (!active) {
       this.updateReticle({ visible: false });
@@ -390,6 +392,15 @@ export class Controls {
       this.camHud.classList.remove('hidden');
     } else {
       this.camHud.classList.add('hidden');
+    }
+    if (this.camProgress && this.camProgressBar) {
+      if (loading && typeof progress === 'number') {
+        this.camProgress.classList.remove('hidden');
+        this.camProgressBar.style.width = `${Math.max(4, Math.min(100, progress))}%`;
+      } else {
+        this.camProgress.classList.add('hidden');
+        this.camProgressBar.style.width = '0%';
+      }
     }
     if (error) {
       this.setCamCollapsed(false);
