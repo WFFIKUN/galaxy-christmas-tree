@@ -68,6 +68,7 @@ async function start() {
     onIntroReveal: () => document.body.classList.remove('intro-pending'),
     onIntroComplete: () => {
       controls?.playIntroPoetry();
+      handController.schedulePreload();
     },
     onFocusChange: () => controls?.syncModeUI(),
     onReticleUpdate: (st) => controls?.updateReticle(st),

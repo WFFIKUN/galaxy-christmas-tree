@@ -1,4 +1,5 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+import { mediaPipeAssetLoader } from './MediaPipeAssetLoader.js';
 
 const HAND_CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -8,12 +9,6 @@ const HAND_CONNECTIONS = [
   [13, 17], [17, 18], [18, 19], [19, 20],
   [0, 17],
 ];
-
-const LOCAL_WASM_DIR = './mediapipe/wasm';
-const CDN_WASM_DIR = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm';
-const LOCAL_MODEL_URL = './mediapipe/hand_landmarker.task';
-const CDN_MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 export class HandController {
   constructor(options = {}) {
@@ -33,6 +28,8 @@ export class HandController {
     this.stream = null;
     this.enabled = false;
     this.loading = false;
+    this.preloadScheduled = false;
+    this.resolvedWasmFiles = null;
     this.rafId = 0;
     this.lastVideoTime = -1;
     this.lastDetectTs = 0;
@@ -101,44 +98,89 @@ export class HandController {
       await this.video.play();
 
       if (!this.handLandmarker) {
-        this.onStateChange({ active: false, loading: true, message: '加载手势模型中…' });
-        this.handLandmarker = await this._createLandmarker();
+        this.onStateChange({ active: false, loading: true, progress: 2, message: '加载模型 0%…' });
+        this.handLandmarker = await this._createLandmarker((pct) => {
+          this.onStateChange({
+            active: false,
+            loading: true,
+            progress: pct,
+            message: pct >= 100 ? '初始化手势引擎…' : `加载模型 ${pct}%…`,
+          });
+        });
       }
 
       this.enabled = true;
       this.loading = false;
       this.lastVideoTime = -1;
       this.lastFrameTs = performance.now();
-      this.onStateChange({ active: true, loading: false, message: '摄像头已开启' });
+      this.onStateChange({ active: true, loading: false, progress: null, message: '摄像头已开启' });
       this._emitLabel('等待手势…', false);
       this._loop();
     } catch (err) {
       this.stop();
       this.loading = false;
       const msg = this._friendlyError(err);
-      this.onStateChange({ active: false, loading: false, error: msg });
+      this.onStateChange({ active: false, loading: false, progress: null, error: msg });
     }
   }
 
-  async _createLandmarker() {
-    let vision;
+  async _resolveWasmFilenames() {
+    if (this.resolvedWasmFiles) return this.resolvedWasmFiles;
     try {
-      vision = await FilesetResolver.forVisionTasks(LOCAL_WASM_DIR);
+      const fileset = await FilesetResolver.forVisionTasks('');
+      const loaderFile = (fileset?.wasmLoaderPath || '').replace(/^\/+/, '') || 'vision_wasm_internal.js';
+      const wasmFile = (fileset?.wasmBinaryPath || '').replace(/^\/+/, '') || 'vision_wasm_internal.wasm';
+      this.resolvedWasmFiles = { loaderFile, wasmFile };
     } catch {
-      vision = await FilesetResolver.forVisionTasks(CDN_WASM_DIR);
+      this.resolvedWasmFiles = {
+        loaderFile: 'vision_wasm_internal.js',
+        wasmFile: 'vision_wasm_internal.wasm',
+      };
     }
+    return this.resolvedWasmFiles;
+  }
 
-    let modelPath = CDN_MODEL_URL;
-    try {
-      const head = await fetch(LOCAL_MODEL_URL, { method: 'HEAD' });
-      if (head.ok) modelPath = LOCAL_MODEL_URL;
-    } catch {
-      // 回退远程官方模型
+  schedulePreload() {
+    if (this.preloadScheduled || this.handLandmarker || navigator.connection?.saveData) return;
+    this.preloadScheduled = true;
+
+    const run = async () => {
+      if (this.handLandmarker) return;
+      try {
+        const { loaderFile, wasmFile } = await this._resolveWasmFilenames();
+        await mediaPipeAssetLoader.loadBundle({ loaderFile, wasmFile });
+      } catch {
+        // 静默预加载失败时不干扰主画面与用户交互
+      }
+    };
+
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(() => {
+        run();
+      }, { timeout: 2500 });
+    } else {
+      setTimeout(run, 1200);
     }
+  }
+
+  async _createLandmarker(onProgress) {
+    const { loaderFile, wasmFile } = await this._resolveWasmFilenames();
+    const { loaderBytes, wasmBytes, modelBytes } = await mediaPipeAssetLoader.loadBundle({
+      loaderFile,
+      wasmFile,
+      onProgress,
+    });
+
+    const loaderUrl = URL.createObjectURL(new Blob([loaderBytes], { type: 'text/javascript' }));
+    const wasmUrl = URL.createObjectURL(new Blob([wasmBytes], { type: 'application/wasm' }));
+    const vision = {
+      wasmLoaderPath: loaderUrl,
+      wasmBinaryPath: wasmUrl,
+    };
 
     const makeOpts = (delegate) => ({
       baseOptions: {
-        modelAssetPath: modelPath,
+        modelAssetBuffer: modelBytes.slice(),
         delegate,
       },
       runningMode: 'VIDEO',
@@ -149,9 +191,14 @@ export class HandController {
     });
 
     try {
-      return await HandLandmarker.createFromOptions(vision, makeOpts('GPU'));
-    } catch {
-      return await HandLandmarker.createFromOptions(vision, makeOpts('CPU'));
+      try {
+        return await HandLandmarker.createFromOptions(vision, makeOpts('GPU'));
+      } catch {
+        return await HandLandmarker.createFromOptions(vision, makeOpts('CPU'));
+      }
+    } finally {
+      URL.revokeObjectURL(loaderUrl);
+      URL.revokeObjectURL(wasmUrl);
     }
   }
 

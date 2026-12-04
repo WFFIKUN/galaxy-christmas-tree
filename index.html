@@ -6,15 +6,7 @@
   <meta name="theme-color" content="#050308" />
   <meta name="referrer" content="no-referrer" />
   <title>Galaxy Christmas Tree · 星河粒子圣诞树</title>
-  <link
-    rel="stylesheet"
-    href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.1.0/style.css"
-    media="print"
-    onload="this.media='all'"
-  />
-  <noscript>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-webfont@1.1.0/style.css" />
-  </noscript>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/long-cang/index.css" />
 </head>
 <body class="intro-pending">
   <canvas id="scene" aria-label="3D 星河粒子圣诞树交互画布" tabindex="0"></canvas>
@@ -87,6 +79,9 @@
       <canvas id="webcam-canvas" width="208" height="156"></canvas>
     </div>
     <div id="gesture-badge" class="gesture-badge">准备中…</div>
+    <div id="cam-progress" class="cam-progress hidden" aria-hidden="true">
+      <div id="cam-progress-bar" class="cam-progress-bar"></div>
+    </div>
     <div id="cam-error" class="cam-error hidden"></div>
     <div class="gesture-legend">
       <span>✊ 聚树</span>

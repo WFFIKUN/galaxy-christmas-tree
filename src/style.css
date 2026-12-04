@@ -380,6 +380,23 @@ option {
   color: #fff;
 }
 
+.cam-progress {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.cam-progress-bar {
+  width: 0%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), #fff4d6);
+  box-shadow: 0 0 8px var(--accent);
+  transition: width 0.18s ease-out;
+}
+
 .cam-error {
   font-size: 11px;
   line-height: 1.45;
@@ -837,23 +854,22 @@ a.tool-btn {
 }
 
 .poetry-to {
-  font-family: "Snell Roundhand", "Apple Chancery", "LXGW WenKai Screen", "Kaiti SC", "STKaiti", "Songti SC", "STSong", "KaiTi", cursive, serif;
+  font-family: "Snell Roundhand", "Apple Chancery", "Brush Script MT", "STKaiti", "KaiTi", cursive, serif;
   font-style: italic;
-  font-weight: 400;
   font-size: clamp(20px, 2.2vw, 30px);
   color: var(--greeting-color);
   text-shadow: var(--greeting-shadow);
   margin-bottom: 14px;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
 }
 
 .poetry-lines {
-  font-family: "LXGW WenKai Screen", "Kaiti SC", "STKaiti", "Songti SC", "STSong", "KaiTi", "FangSong", "Noto Serif SC", Georgia, serif;
+  font-family: "Long Cang", "STKaiti", "Kaiti SC", "KaiTi", "FangSong", "Noto Serif SC", Georgia, serif;
   font-weight: 400;
-  font-size: clamp(16px, 1.55vw, 22px);
-  line-height: 2;
-  letter-spacing: 0.11em;
-  color: rgba(255, 248, 238, 0.95);
+  font-size: clamp(19px, 1.85vw, 26px);
+  line-height: 1.88;
+  letter-spacing: 0.08em;
+  color: rgba(255, 248, 238, 0.96);
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92), 0 0 18px var(--accent-soft);
 }
 
@@ -919,15 +935,13 @@ a.tool-btn {
   }
 
   .poetry-to {
-    margin-bottom: 12px;
-    font-size: clamp(22px, 6vw, 28px);
-    letter-spacing: 0.08em;
+    margin-bottom: 10px;
   }
 
   .poetry-lines {
-    font-size: clamp(16px, 4.4vw, 20px);
-    line-height: 1.96;
-    letter-spacing: 0.12em;
+    font-size: clamp(20px, 5.4vw, 25px);
+    line-height: 1.78;
+    letter-spacing: 0.08em;
   }
 
   .blessing-input,
