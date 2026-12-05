@@ -1,4 +1,5 @@
 import {
+  MAX_PHOTOS,
   validId,
   validKey,
   validFileId,
@@ -224,6 +225,28 @@ export async function handleTreeShareAction(input, db, sourceHash = '') {
       throw new ShareError('分享服务暂时不可用', 503);
     }
     const cleanManifest = sanitizeManifest(input.manifest, input.shareId);
+    if (cleanManifest.files.length > 0) {
+      const { data: ownedObjects, error: ownedError } = await db
+        .from('tree_share_objects')
+        .select('sha256')
+        .eq('owner_id', input.browserId)
+        .in('state', ['pending', 'ready']);
+      if (ownedError) {
+        throw new ShareError('分享服务暂时不可用，请稍后重试', 503);
+      }
+      const existingHashes = new Set(
+        (ownedObjects || []).map((row) => row?.sha256).filter(Boolean)
+      );
+      const newCount = cleanManifest.files.filter(
+        (file) => !existingHashes.has(file.sha256)
+      ).length;
+      if (existingHashes.size + newCount > MAX_PHOTOS) {
+        throw new ShareError(
+          `每位用户最多可上传 ${MAX_PHOTOS} 张照片，请在「管理分享」中清理旧分享后再试`,
+          400
+        );
+      }
+    }
     const result = await rpcTransaction(db, 'begin', {
       ...auth,
       targetId: input.targetId || input.shareId,

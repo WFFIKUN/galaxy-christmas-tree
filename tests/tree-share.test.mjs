@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTreeShare, readTreeShare, treeShareUrl } from '../src/storage/TreeShare.js';
-import { sanitizeManifest, validateJpeg } from '../supabase/functions/tree-share/validation.mjs';
+import { MAX_SHARE_PHOTOS, createTreeShare, readTreeShare, treeShareUrl } from '../src/storage/TreeShare.js';
+import { MAX_PHOTOS, sanitizeManifest, validateJpeg } from '../supabase/functions/tree-share/validation.mjs';
 import { handleTreeShareAction } from '../supabase/functions/tree-share/handler.mjs';
 
 const VALID_JPEG =
@@ -446,4 +446,114 @@ test('sanitizeManifest rejects empty photos paired with non-empty files', () => 
       ),
     /不符合要求/
   );
+});
+
+test('enforces maximum of 25 photos per share on client and server manifest', async () => {
+  assert.equal(MAX_SHARE_PHOTOS, 25);
+  assert.equal(MAX_PHOTOS, 25);
+
+  const shareId = '95c39200-6ebb-4ee8-8fd1-fc323b236d3b';
+  const makeFiles = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      fileId: `photo-${i + 1}`,
+      bytes: 100,
+      sha256: i.toString(16).padStart(64, '0'),
+    }));
+  const makePhotos = (count) =>
+    Array.from({ length: count }, (_, i) => ({ fileId: `photo-${i + 1}` }));
+
+  const valid = sanitizeManifest(
+    { greeting, blessing: snapshot.blessing, themeId: 'classicEmerald', photos: makePhotos(25), files: makeFiles(25) },
+    shareId
+  );
+  assert.equal(valid.photos.length, 25);
+
+  assert.throws(
+    () =>
+      sanitizeManifest(
+        { greeting, blessing: snapshot.blessing, themeId: 'classicEmerald', photos: makePhotos(26), files: makeFiles(26) },
+        shareId
+      ),
+    /25 张上限/
+  );
+
+  await assert.rejects(
+    createTreeShare({ ...snapshot, photos: new Array(26).fill(photoA) }, {
+      ...settings,
+      storage: newStorage(),
+      request: async () => {
+        throw new Error('should not call request');
+      },
+    }),
+    /25 张照片/
+  );
+});
+
+test('handleTreeShareAction begin enforces 25 active cloud photos per user while allowing reuse', async () => {
+  const shareId = '95c39200-6ebb-4ee8-8fd1-fc323b236d3b';
+  const browserId = '12345678-1234-4234-8234-123456789abc';
+  const key64 = 'a'.repeat(64);
+
+  const owned = Array.from({ length: 20 }, (_, i) => ({
+    sha256: `e${i.toString(16).padStart(63, '0')}`,
+  }));
+
+  const makeDb = () => ({
+    async rpc() {
+      return { data: { shareId, newBytes: 500, uploadedIds: [], reusedIds: [] }, error: null };
+    },
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        in() {
+          return Promise.resolve({
+            data: table === 'tree_share_objects' ? owned : [],
+            error: null,
+          });
+        },
+      };
+    },
+  });
+
+  const makeBeginInput = (files) => ({
+    protocolVersion: 1,
+    action: 'begin',
+    browserId,
+    browserKey: key64,
+    shareId,
+    managementKey: key64,
+    manifest: {
+      greeting: 'Hi',
+      blessing: { to: '', lines: [] },
+      themeId: 'classicEmerald',
+      photos: files.map((f) => ({ fileId: f.fileId })),
+      files,
+    },
+  });
+
+  // 20 existing + 6 new = 26 -> rejected
+  const sixNew = Array.from({ length: 6 }, (_, i) => ({
+    fileId: `new-${i + 1}`,
+    bytes: 100,
+    sha256: `f${i.toString(16).padStart(63, '0')}`,
+  }));
+  await assert.rejects(
+    handleTreeShareAction(makeBeginInput(sixNew), makeDb(), 'c'.repeat(64)),
+    /最多可上传 25 张照片/
+  );
+
+  // 20 existing + 5 new = 25 -> allowed
+  const fiveNew = sixNew.slice(0, 5);
+  const okNew = await handleTreeShareAction(makeBeginInput(fiveNew), makeDb(), 'c'.repeat(64));
+  assert.equal(okNew.shareId, shareId);
+
+  // 20 existing + 6 reused hashes = 20 total -> allowed
+  const reusedSix = owned.slice(0, 6).map((row, i) => ({
+    fileId: `reuse-${i + 1}`,
+    bytes: 100,
+    sha256: row.sha256,
+  }));
+  const okReuse = await handleTreeShareAction(makeBeginInput(reusedSix), makeDb(), 'c'.repeat(64));
+  assert.equal(okReuse.shareId, shareId);
 });

@@ -1,6 +1,6 @@
 import { THEMES, THEME_ORDER } from '../config/themes.js';
 import { normalizeImageFile } from '../storage/PhotoStore.js';
-import { treeShareUrl } from '../storage/TreeShare.js';
+import { MAX_SHARE_PHOTOS, treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
 
 const GREETING_STORAGE_KEY = 'galaxy_tree_greeting';
@@ -43,6 +43,8 @@ export class Controls {
 
     this.photoInput = document.getElementById('photo-input');
     this.photoModal = document.getElementById('photo-modal');
+    this.photoModalTitle = document.getElementById('photo-modal-title');
+    this.photoModalStatus = document.getElementById('photo-modal-status');
     this.btnPhotoClose = document.getElementById('btn-photo-close');
     this.btnPhotoUpload = document.getElementById('btn-photo-upload');
     this.btnPhotoClear = document.getElementById('btn-photo-clear');
@@ -409,11 +411,38 @@ export class Controls {
     this.refreshPhotoUI();
   }
 
+  _setPhotoModalStatus(message) {
+    if (!this.photoModalStatus) return;
+    this.photoModalStatus.textContent = message || '';
+    this.photoModalStatus.classList.toggle('hidden', !message);
+  }
+
   refreshPhotoUI() {
     const items = this.experience.photoWall.items;
     const count = items.length;
     this.photoBadge.textContent = String(count);
     this.photoBadge.classList.toggle('hidden', count === 0);
+
+    if (this.photoModalTitle) {
+      this.photoModalTitle.textContent = this.shared
+        ? '星河照片挂件'
+        : `星河照片挂件（${count} / ${MAX_SHARE_PHOTOS}）`;
+    }
+    if (!this.shared) {
+      if (this.btnPhotoUpload) {
+        this.btnPhotoUpload.disabled = count >= MAX_SHARE_PHOTOS;
+      }
+      if (count >= MAX_SHARE_PHOTOS && !this.photoModalStatus?.textContent) {
+        this._setPhotoModalStatus(
+          `每位用户最多上传 ${MAX_SHARE_PHOTOS} 张照片，如需更换请先删除已有照片。`
+        );
+      } else if (
+        count < MAX_SHARE_PHOTOS &&
+        this.photoModalStatus?.textContent?.includes('如需更换请先删除')
+      ) {
+        this._setPhotoModalStatus('');
+      }
+    }
 
     this.photoGrid.innerHTML = '';
     if (!count) {
@@ -464,6 +493,7 @@ export class Controls {
   }
 
   openPhotoModal() {
+    this._setPhotoModalStatus('');
     this.refreshPhotoUI();
     this.photoModal.classList.remove('hidden');
   }
@@ -676,7 +706,19 @@ export class Controls {
       const files = Array.from(e.target.files || []);
       e.target.value = '';
       if (!files.length) return;
-      for (const file of files) {
+      const remaining = Math.max(0, MAX_SHARE_PHOTOS - this.experience.photoWall.items.length);
+      if (remaining <= 0) {
+        this._setPhotoModalStatus(
+          `每位用户最多上传 ${MAX_SHARE_PHOTOS} 张照片，请先删除部分照片后再上传。`
+        );
+        this.refreshPhotoUI();
+        return;
+      }
+      const accepted = files.slice(0, remaining);
+      const skipped = files.length - accepted.length;
+      let added = 0;
+      for (const file of accepted) {
+        if (this.experience.photoWall.items.length >= MAX_SHARE_PHOTOS) break;
         try {
           const normalized = await normalizeImageFile(file);
           const item = {
@@ -685,9 +727,17 @@ export class Controls {
           };
           await this.photoStore?.add(item);
           this.experience.photoWall.addPhoto(item);
+          added++;
         } catch (err) {
           console.warn('Upload photo skipped:', err);
         }
+      }
+      if (skipped > 0) {
+        this._setPhotoModalStatus(
+          `每位用户最多上传 ${MAX_SHARE_PHOTOS} 张照片，已添加前 ${added} 张（超出 ${skipped} 张未导入）。`
+        );
+      } else {
+        this._setPhotoModalStatus('');
       }
       if (!this.experience.photoWall.visible) {
         this.experience.photoWall.setVisible(true);
@@ -701,6 +751,7 @@ export class Controls {
       if (this.experience.mode === 'FOCUS') {
         this.experience.exitFocus();
       }
+      this._setPhotoModalStatus('');
       this.refreshPhotoUI();
     });
 

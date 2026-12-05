@@ -1,7 +1,7 @@
 export const FILE_LIMIT = 300 * 1024;
 export const BROWSER_LIMIT = 20_000_000;
 export const GLOBAL_LIMIT = 200_000_000;
-export const MAX_PHOTOS = 60;
+export const MAX_PHOTOS = 25;
 export const ALLOWED_THEMES = new Set([
   'pinkGold',
   'auroraIce',
@@ -37,7 +37,7 @@ export function sanitizeManifest(value, shareId) {
     !Array.isArray(value.files) ||
     value.files.length > MAX_PHOTOS
   ) {
-    throw new Error('分享照片清单无效或超过 60 张上限');
+    throw new Error(`分享照片清单无效或超过 ${MAX_PHOTOS} 张上限`);
   }
 
   const ids = new Set();

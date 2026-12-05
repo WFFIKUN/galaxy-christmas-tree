@@ -1,7 +1,7 @@
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from '../config/supabase.js';
 import { normalizeImageFile } from './PhotoStore.js';
 
-export const MAX_SHARE_PHOTOS = 60;
+export const MAX_SHARE_PHOTOS = 25;
 const IDENTITY_KEY = 'galaxy_tree_share_identity';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const key = /^[a-f0-9]{64}$/;
@@ -84,7 +84,7 @@ export async function createTreeShare({ greeting, blessing, themeId, photos = []
   onProgress = () => {},
 } = {}) {
   if (!Array.isArray(photos) || photos.length > MAX_SHARE_PHOTOS) {
-    throw new Error('最多选择 60 张照片');
+    throw new Error(`最多选择 ${MAX_SHARE_PHOTOS} 张照片`);
   }
   const manifest = { greeting, blessing, themeId, photos: [], files: [] };
   const images = new Map();
