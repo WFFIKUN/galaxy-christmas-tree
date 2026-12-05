@@ -545,9 +545,8 @@ select:focus-visible,
     top: calc(env(safe-area-inset-top, 0px) + 12px);
     bottom: auto;
     right: 12px;
-    width: 28px;
-    height: 28px;
-    min-height: 28px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border-radius: 50%;
     border: 1px solid rgba(255, 232, 204, 0.24);
@@ -558,10 +557,9 @@ select:focus-visible,
     -webkit-backdrop-filter: blur(10px);
   }
 
-  .toolbar-restore::before {
-    content: "";
-    position: absolute;
-    inset: -7px;
+  .toolbar-restore-icon {
+    width: 18px;
+    height: 18px;
   }
 
   .toolbar-restore-label {
@@ -911,6 +909,7 @@ a.tool-btn {
   opacity: 0;
   transform: translateY(-8px);
   filter: blur(2px);
+  transition-duration: 3s;
 }
 
 .poetry-letter {

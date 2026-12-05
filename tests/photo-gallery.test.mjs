@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { Experience } from '../src/scene/Experience.js';
 import { PhotoWall } from '../src/scene/PhotoWall.js';
 import { HandController } from '../src/interaction/HandController.js';
+import { TreeParticles } from '../src/scene/TreeParticles.js';
+import { THEMES } from '../src/config/themes.js';
 
 function gallery() {
   const wall = new PhotoWall(null);
@@ -25,6 +27,38 @@ const ctx = new Proxy({}, {
 });
 globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
 globalThis.Image = class {};
+
+test('the star masks photos behind its body and keeps photos in front selectable', () => {
+  const { wall, camera } = gallery();
+  const tree = new TreeParticles(Object.values(THEMES)[0]);
+  camera.position.y = 5.1;
+  camera.lookAt(0, 5.1, 0);
+  camera.updateMatrixWorld();
+  tree.update(0, 0, 360 / Math.tan(47 * Math.PI / 360), 1, 1);
+  wall.anyOpacityVisible = true;
+  wall.items.forEach((item, index) => {
+    item.cardGroup.position.set(0, 5.1, index ? 2 : -2);
+    item.cardGroup.scale.setScalar(1);
+    item.cardGroup.visible = true;
+    item.currentOpacity = 1;
+  });
+  const experience = Object.assign(Object.create(Experience.prototype), {
+    photoWall: wall, treeParticles: tree, camera, canvas: { clientHeight: 720 },
+    renderW: 1280, renderH: 720, starPointLimit: 224,
+  });
+  assert.equal(tree.starDepthPoints.material.colorWrite, false);
+  assert.equal(tree.starDepthPoints.material.depthWrite, true);
+  assert.equal(wall.items[0].photoMat.depthTest, true);
+  assert.equal(experience.resolvePhotoAtNDC(0, 0), 'right');
+  wall.items[1].cardGroup.visible = false;
+  assert.equal(experience.resolvePhotoAtNDC(0, 0), null);
+  assert.equal(experience.resolveHandPhotoAtNDC(0, 0), null);
+  assert.equal(tree.starBodyDepthAtNDC(camera, 0.15, 0, 1280, 720, 224), Infinity);
+  tree.update(0, 0, 360 / Math.tan(47 * Math.PI / 360), 1, 0.3);
+  assert.equal(experience.resolvePhotoAtNDC(0, 0), 'left');
+  tree.dispose();
+  wall.dispose();
+});
 
 test('the medallion back shows the same photo mirrored horizontally', () => {
   const { wall } = gallery();
@@ -71,6 +105,7 @@ test('gesture aim accepts the nearby rim but never pulls in a distant photo', ()
   });
   const experience = Object.assign(Object.create(Experience.prototype), {
     photoWall: wall, camera, canvas: { clientHeight: 720 },
+    treeParticles: { starBodyDepthAtNDC: () => Infinity },
   });
   assert.equal(experience.resolvePhotoAtNDC(0.15, 0, 4), null);
   assert.equal(experience.resolveHandPhotoAtNDC(0.15, 0), 'right');

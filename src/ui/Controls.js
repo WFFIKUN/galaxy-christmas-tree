@@ -29,6 +29,7 @@ export class Controls {
     this.btnRotate = document.getElementById('btn-rotate');
     this.btnReplay = document.getElementById('btn-replay');
     this.btnMode = document.getElementById('btn-mode');
+    this.btnPhotoFireworks = document.getElementById('btn-photo-fireworks');
     this.modeLabel = document.getElementById('mode-label');
     this.themeGroup = document.getElementById('theme-group');
     this.selectQuality = document.getElementById('select-quality');
@@ -76,6 +77,7 @@ export class Controls {
       document.getElementById('blessing-finale'),
       () => this.experience.targetTheme
     );
+    this.plainFireworksActive = false;
     this._fontPreloadKey = '';
     this._fontPreloadPromise = null;
 
@@ -238,8 +240,8 @@ export class Controls {
   }
 
   cancelIntroPoetry() {
-    this.finale.cancel();
-    this.experience.cancelCountdown();
+    if (!this.plainFireworksActive) this.finale.cancel();
+    if (!this.experience.fireworkCountdown) this.experience.cancelCountdown();
     this.poetryRunId += 1;
     for (const id of this.poetryTimers) {
       clearTimeout(id);
@@ -254,7 +256,7 @@ export class Controls {
 
   async playIntroPoetry() {
     if (
-      !this.introPoetry || this.experience.mode !== 'TREE' ||
+      !this.introPoetry || this.experience.mode !== 'TREE' || this.experience.photoFireworks.playing ||
       !this.blessingModal.classList.contains('hidden')
     ) return;
     this.cancelIntroPoetry();
@@ -295,6 +297,7 @@ export class Controls {
     cursor.className = 'typing-cursor';
 
     let t = 80;
+    let lastCharacterAt = t;
     const toChars = Array.from(this.blessing.to || '');
     if (toChars.length) {
       toChars.forEach((_, i) => {
@@ -304,6 +307,7 @@ export class Controls {
         }, t);
         t += 36;
       });
+      lastCharacterAt = t - 36;
       t += 160;
     }
 
@@ -324,23 +328,22 @@ export class Controls {
         }, t);
         t += 38;
       });
+      lastCharacterAt = t - 38;
       t += 120;
     });
 
-    // 打字完成后移除光标，停留约 3 秒后柔和淡出消失
+    // 最后一个字出现后淡出，满 3 秒开始放烟花。
     schedule(() => {
       cursor.remove();
-    }, t);
-
-    schedule(() => {
       this.introPoetry.classList.add('is-fading');
       this.introPoetry.classList.remove('is-visible');
-    }, t + 3000);
-
-    schedule(() => {
-      this.cancelIntroPoetry();
-      this.finale.play(this.blessing, () => this.experience.startCountdown());
-    }, t + 4150);
+      schedule(() => {
+        this.cancelIntroPoetry();
+        this.finale.play(this.blessing, () => {
+          if (this.experience.mode === 'TREE') this.experience.startPhotoFireworks();
+        });
+      }, 3000);
+    }, lastCharacterAt);
   }
 
   _initGreeting() {
@@ -425,6 +428,25 @@ export class Controls {
     const fpsPart = fps ? ` · ${fps} FPS` : '';
     const timePart = ms !== undefined ? ` · ${ms} ms` : '';
     this.statusEl.textContent = `${count.toLocaleString()} 粒子 · ${theme} · ${modeText}${fpsPart}${timePart}`;
+  }
+
+  syncPhotoFireworksUI(playing, failed) {
+    this.btnPhotoFireworks.classList.toggle('active', playing);
+    this.btnPhotoFireworks.setAttribute('aria-pressed', String(playing));
+    this.btnPhotoFireworks.textContent = playing ? '停止烟花' : '烟花秀';
+    if (!playing && this.plainFireworksActive) {
+      this.plainFireworksActive = false;
+      this.finale.cancel();
+    }
+    if (failed) {
+      this.openPhotoModal();
+      this._setPhotoModalStatus('这些照片暂时无法读取，烟花秀没有播放。');
+    }
+  }
+
+  playFireworksWithoutPhotos(complete) {
+    this.plainFireworksActive = true;
+    this.finale.play(this.blessing, complete, { standalone: true });
   }
 
   async _loadStoredPhotos() {
@@ -683,6 +705,16 @@ export class Controls {
       this.experience.setMode(nextMode);
       this.syncModeUI();
     });
+    this.btnPhotoFireworks.addEventListener('click', () => {
+      if (this.experience.photoFireworks.playing) {
+        this.experience.photoFireworks.stop();
+        return;
+      }
+      if (this.experience.startPhotoFireworks()) {
+        this.cancelIntroPoetry();
+        if (this.experience.mobile || this.viewportW <= 820) this.setToolbarHidden(true);
+      }
+    });
 
     this.selectQuality.addEventListener('change', (e) => {
       this.experience.setQuality(e.target.value);
@@ -819,6 +851,10 @@ export class Controls {
         }
         if (!this.photoModal.classList.contains('hidden')) {
           this.closePhotoModal();
+          return;
+        }
+        if (this.experience.photoFireworks.playing) {
+          this.experience.photoFireworks.stop();
           return;
         }
         if (this.experience.mode === 'FOCUS') {

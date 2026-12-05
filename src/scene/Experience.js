@@ -5,8 +5,10 @@ import { RibbonMesh } from './RibbonMesh.js';
 import { SparkBurst } from './SparkBurst.js';
 import { ShootingStar } from './ShootingStar.js';
 import { PhotoWall } from './PhotoWall.js';
+import { PhotoFireworks } from './PhotoFireworks.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const FIREWORK_COUNTDOWN_END = 3.46;
 
 const QUAD_VS = /* glsl */ `
 varying vec2 vUv;
@@ -85,6 +87,8 @@ export class Experience {
     this.onIntroComplete = options.onIntroComplete || (() => {});
     this.onFocusChange = options.onFocusChange || (() => {});
     this.onReticleUpdate = options.onReticleUpdate || (() => {});
+    this.onPhotoFireworksChange = options.onPhotoFireworksChange || (() => {});
+    this.playFireworksWithoutPhotos = options.playFireworksWithoutPhotos || (complete => complete());
 
     this.mobile =
       window.matchMedia('(pointer: coarse)').matches ||
@@ -115,6 +119,8 @@ export class Experience {
     this._reticleVisible = false;
     this.scatterFactor = 0;
     this.countdownElapsed = null;
+    this.fireworkCountdown = false;
+    this.fireworkFraming = 0;
     this.autoRotate = true;
 
     this.introDuration = 3.6;
@@ -187,6 +193,8 @@ export class Experience {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.autoClear = false;
+    const gl = this.renderer.getContext();
+    this.starPointLimit = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
   }
 
   _initScene() {
@@ -197,13 +205,18 @@ export class Experience {
     this.treeParticles = new TreeParticles(this.targetTheme);
     this.ribbonMesh = new RibbonMesh(this.targetTheme);
     this.sparkBurst = new SparkBurst();
-    this.shootingStar = new ShootingStar();
+    this.shootingStars = [1.5, 4, 6.5].map((delay) => new ShootingStar(delay));
     this.photoWall = new PhotoWall(this.renderer);
+    this.photoFireworks = new PhotoFireworks((playing, failed) => {
+      if (!playing && this.fireworkCountdown) this.cancelCountdown();
+      this.onPhotoFireworksChange(playing, failed);
+    }, undefined, this.playFireworksWithoutPhotos);
 
     this.scene.add(this.treeParticles.group);
     this.scene.add(this.ribbonMesh.mesh);
     this.scene.add(this.sparkBurst.points);
-    this.scene.add(this.shootingStar.mesh);
+    this.scene.add(...this.shootingStars.map((star) => star.mesh));
+    this.photoScene.add(this.treeParticles.starDepthPoints);
     this.photoScene.add(this.photoWall.group);
   }
 
@@ -324,8 +337,9 @@ export class Experience {
     this._emitStatus();
   }
 
-  setMode(mode, { fromCountdown = false } = {}) {
-    if (!fromCountdown) this.cancelCountdown();
+  setMode(mode) {
+    this.photoFireworks.stop();
+    this.cancelCountdown();
     if (mode !== 'FOCUS') {
       this.focusedPhotoId = null;
       this.hoveredPhotoId = null;
@@ -351,28 +365,44 @@ export class Experience {
     this.countdownReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  cancelCountdown() {
-    this.countdownElapsed = null;
+  startPhotoFireworks() {
+    const photos = this.photoWall.items.map((item) => item.dataUrl).filter(Boolean);
+    this.setMode('TREE');
+    this.fireworkCountdown = this.photoFireworks.start(photos, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    return this.fireworkCountdown;
   }
 
-  _advanceCountdown(dt) {
-    if (this.countdownElapsed === null || this.countdownElapsed >= 3) return;
-    this.countdownElapsed = Math.min(3, this.countdownElapsed + dt);
-    if (this.countdownElapsed === 3) this.setMode('SCATTER', { fromCountdown: true });
+  cancelCountdown() {
+    this.countdownElapsed = null;
+    this.fireworkCountdown = false;
+  }
+
+  _advanceCountdown(dt, treeReady) {
+    if (!this.fireworkCountdown) return;
+    if (this.countdownElapsed === null) {
+      if (treeReady) this.startCountdown();
+      return;
+    }
+    this.countdownElapsed += dt;
+    if (this.countdownElapsed >= FIREWORK_COUNTDOWN_END) this.cancelCountdown();
   }
 
   _updateTree(dt, pixelScale) {
-    let countdown = this.countdownElapsed ?? -1;
+    const phase = this.countdownElapsed ?? -1;
+    const restore = this.fireworkCountdown ? THREE.MathUtils.smoothstep(phase, 3, FIREWORK_COUNTDOWN_END) : 0;
+    let countdown = Math.min(3, phase);
     if (countdown >= 0 && this.countdownReducedMotion) {
       countdown = Math.min(3, Math.floor(countdown) + 0.75);
     }
-    const ornamentScatter = Math.max(this.scatterFactor, clamp(countdown / 0.65, 0, 1));
-    this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress, countdown);
+    const ornamentScatter = Math.max(this.scatterFactor, clamp(countdown / 0.65, 0, 1) * (1 - restore));
+    this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress, countdown, restore);
     this.ribbonMesh.update(this.elapsed, ornamentScatter, this.lerpState.ribbonColor, this.introProgress);
   }
 
   resolvePhotoAtNDC(ndcX, ndcY, padding = 0) {
-    return this.photoWall.pickAtScreenPoint(this.camera, ndcX, ndcY, this.canvas.clientHeight, padding);
+    const starDepth = this.treeParticles.starBodyDepthAtNDC(this.camera, ndcX, ndcY,
+      this.renderW, this.renderH, this.starPointLimit);
+    return this.photoWall.pickAtScreenPoint(this.camera, ndcX, ndcY, this.canvas.clientHeight, padding, starDepth);
   }
 
   resolveHandPhotoAtNDC(ndcX, ndcY) {
@@ -382,6 +412,7 @@ export class Experience {
   focusPhoto(photoId, fromPinch = false) {
     if (!photoId || !this.photoWall.hasVisiblePhotos() ||
       !this.photoWall.items.some((item) => item.id === photoId)) return false;
+    this.photoFireworks.stop();
     if (this.mode !== 'FOCUS') {
       this.modeBeforeFocus = this.mode;
     }
@@ -592,7 +623,7 @@ export class Experience {
       this.treeParticles.update(0, this.elapsed, pixelScale, 0, 1);
       this.ribbonMesh.update(this.elapsed, 0, this.lerpState.ribbonColor, 1);
       this._updateCamera(false);
-      this._renderFrame();
+      this._renderFrame(false);
 
       const glCanvas = this.renderer.domElement;
       const pic = document.createElement('canvas');
@@ -698,11 +729,15 @@ export class Experience {
     const cy = Math.cos(this.yaw);
     const sy = Math.sin(this.yaw);
 
-    const targetY = this._isPortraitPhone() ? 5.15 : 4.25;
+    const showFrame = frameTree ? this.fireworkFraming : 0;
+    const compactShow = this.camera.aspect < 1.2 ? showFrame : 0;
+    const targetY = (this._isPortraitPhone() ? 5.15 : 4.25) + 4.4 * compactShow;
     const wide = frameTree && !this.mobile && window.innerWidth > 820
       ? clamp((this.camera.aspect - 1.1) / 0.45, 0, 1)
       : 0;
-    const distance = this.distance / (1 + 0.12 * wide * (1 - this.scatterFactor));
+    const normalDistance = this.distance / (1 + 0.12 * wide * (1 - this.scatterFactor));
+    const showMinimum = this.camera.aspect < 1.2 ? 32 : 24 / Math.min(1, this.camera.aspect / 1.5);
+    const distance = THREE.MathUtils.lerp(normalDistance, Math.max(normalDistance, showMinimum), showFrame);
     this.camera.position.set(
       distance * cp * cy,
       targetY + distance * sp,
@@ -756,7 +791,7 @@ export class Experience {
     this.compositeMat.uniforms.u_aspect.value = w / h;
   }
 
-  _renderFrame() {
+  _renderFrame(drawPhotoFireworks = true) {
     // 1. 场景主渲染 -> mainTarget
     this.renderer.setRenderTarget(this.mainTarget);
     this.renderer.setClearColor(0x000000, 1);
@@ -796,6 +831,9 @@ export class Experience {
     if (this.photoWall.shouldRender()) {
       this.renderer.clearDepth();
       this.renderer.render(this.photoScene, this.camera);
+    }
+    if (drawPhotoFireworks && this.photoFireworks.scene.visible) {
+      this.renderer.render(this.photoFireworks.scene, this.photoFireworks.camera);
     }
   }
 
@@ -939,22 +977,26 @@ export class Experience {
       this.pitch += (this.targetPitch - this.pitch) * camDamp;
       this.distance += (this.targetDistance - this.distance) * camDamp;
 
-      this._advanceCountdown(dt);
       const targetScatter =
         this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
           ? 1.0
           : 0.0;
       this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * 3.4));
-      if (this.countdownElapsed === 3 && this.scatterFactor > 0.998) this.cancelCountdown();
+      const treeReady = this.introCompleted && this.scatterFactor < 0.03;
+      this._advanceCountdown(dt, treeReady);
 
       this._lerpTheme(dt);
+      const showFraming = this.photoFireworks.hasPhotos && (!this.fireworkCountdown || this.countdownElapsed >= 3) ? 1 : 0;
+      this.fireworkFraming = THREE.MathUtils.lerp(this.fireworkFraming, showFraming, 1 - Math.exp(-dt * 7));
       this._updateCamera();
 
       const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
       this.compositeMat.uniforms.u_time.value = this.elapsed;
       this._updateTree(dt, pixelScale);
       this.sparkBurst.update(dt, pixelScale);
-      this.shootingStar.update(dt, this.camera, this.introProgress, this.lerpState.ribbonColor);
+      for (const star of this.shootingStars) {
+        star.update(dt, this.camera, this.introProgress, this.lerpState.ribbonColor);
+      }
       this.photoWall.update(
         dt,
         this.elapsed,
@@ -965,6 +1007,9 @@ export class Experience {
         this.introProgress,
         this.hoveredPhotoId
       );
+      const showReady = treeReady && !this.fireworkCountdown &&
+        (!this.photoFireworks.hasPhotos || this.fireworkFraming > 0.93);
+      this.photoFireworks.update(dt, showReady, this.renderW, this.renderH, this.targetTheme.accent);
 
       this._renderFrame();
 
@@ -1003,8 +1048,9 @@ export class Experience {
     this.treeParticles.dispose();
     this.ribbonMesh.dispose();
     this.sparkBurst.dispose();
-    this.shootingStar?.dispose();
+    for (const star of this.shootingStars) star.dispose();
     this.photoWall.dispose();
+    this.photoFireworks.dispose();
     this.renderer.dispose();
   }
 }

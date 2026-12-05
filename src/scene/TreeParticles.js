@@ -121,6 +121,7 @@ uniform float u_sizeBoost;
 uniform float u_scatter;
 uniform float u_scatterTwist;
 uniform float u_countdown;
+uniform float u_countdownRestore;
 uniform highp sampler2D u_digits;
 uniform float u_intro;
 uniform vec3 u_palette[5];
@@ -245,7 +246,7 @@ void main() {
     vec3 target = vec3((stroke + spread) * scale, (seed - 0.5) * 0.7);
     target += vec3(cos(aPhase), sin(aPhase * 2.7), sin(aPhase * 1.8)) * sin(fly * 3.14159265) * 0.48;
     vec3 digitPos = vec3(0.0, 5.43, 0.0) + transpose(mat3(modelViewMatrix)) * target;
-    digitAmount = digit == 0 ? fly : 1.0;
+    digitAmount = (digit == 0 ? fly : 1.0) * (1.0 - u_countdownRestore);
     pTree = mix(pTree, digitPos, digitAmount);
   }
 
@@ -461,6 +462,16 @@ void main() {
 `;
 
 // 独立的树顶五角星 SDF 着色器（仅 1 个顶点，不拖累其余 8 万+ 粒子）
+const STAR_OUTLINE = [
+  [0, 1], [0.27038122, 0.37214782], [0.95105652, 0.30901699], [0.43748599, -0.14214782],
+  [0.58778525, -0.80901699], [0, -0.46], [-0.58778525, -0.80901699], [-0.43748599, -0.14214782],
+  [-0.95105652, 0.30901699], [-0.27038122, 0.37214782],
+];
+const STAR_SCATTER_HEIGHT = 5.1;
+const STAR_UV_SCALE = 2.15;
+const STAR_OUTLINE_SCALE = 0.83;
+const STAR_PIXEL_LIMIT = 224;
+
 const STAR_VS = /* glsl */ `
 uniform float u_time;
 uniform float u_pixelScale;
@@ -472,7 +483,7 @@ out float v_flash;
 
 void main() {
   float morph = smoothstep(0.0, 1.0, u_scatter);
-  vec3 p = mix(position, vec3(0.0, 5.1, 0.0), morph);
+  vec3 p = mix(position, vec3(0.0, ${STAR_SCATTER_HEIGHT}, 0.0), morph);
 
   float starP = smoothstep(0.70, 0.92, u_intro) * u_countdownVisibility;
   v_flash = starP;
@@ -485,8 +496,8 @@ void main() {
   float pop = starP * (1.0 + 0.34 * sin(starP * 3.14159265));
   vec4 clip = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   gl_Position = clip;
-  float sz = 1.62 * 2.15 * u_pixelScale * pop / max(clip.w, 0.1);
-  gl_PointSize = clamp(sz, 2.0, 224.0);
+  float sz = 1.62 * ${STAR_UV_SCALE} * u_pixelScale * pop / max(clip.w, 0.1);
+  gl_PointSize = clamp(sz, 2.0, ${STAR_PIXEL_LIMIT}.0);
 }
 `;
 
@@ -494,24 +505,16 @@ const STAR_FS = /* glsl */ `
 uniform float u_time;
 uniform vec3 u_starBody;
 uniform vec3 u_starCore;
+uniform bool u_depthOnly;
 
 in float v_flash;
 out vec4 fragColor;
 
 float star5_sdf(vec2 p) {
   const vec2 v[10] = vec2[10](
-    vec2(0.0, 1.0),
-    vec2(0.27038122, 0.37214782),
-    vec2(0.95105652, 0.30901699),
-    vec2(0.43748599, -0.14214782),
-    vec2(0.58778525, -0.80901699),
-    vec2(0.0, -0.46),
-    vec2(-0.58778525, -0.80901699),
-    vec2(-0.43748599, -0.14214782),
-    vec2(-0.95105652, 0.30901699),
-    vec2(-0.27038122, 0.37214782)
+    ${STAR_OUTLINE.map(([x, y]) => `vec2(${x.toFixed(8)}, ${y.toFixed(8)})`).join(',\n    ')}
   );
-  p /= 0.83;
+  p /= ${STAR_OUTLINE_SCALE};
   float d2 = 100.0;
   bool inside = false;
   for (int i = 0; i < 10; ++i) {
@@ -526,14 +529,19 @@ float star5_sdf(vec2 p) {
       if (p.x < crossingX) inside = !inside;
     }
   }
-  return 0.83 * sqrt(d2) * (inside ? -1.0 : 1.0);
+  return ${STAR_OUTLINE_SCALE} * sqrt(d2) * (inside ? -1.0 : 1.0);
 }
 
 void main() {
   if (v_flash <= 0.001) discard;
   vec2 pointCoord = gl_PointCoord * 2.0 - 1.0;
-  vec2 p = vec2(pointCoord.x, -pointCoord.y) * 2.15;
+  vec2 p = vec2(pointCoord.x, -pointCoord.y) * ${STAR_UV_SCALE};
   float sd = star5_sdf(p) - 0.006;
+  if (u_depthOnly) {
+    if (sd > 0.0) discard;
+    fragColor = vec4(0.0);
+    return;
+  }
   float aa = max(fwidth(sd), 0.006);
   float coverage = 1.0 - smoothstep(-aa, aa, sd);
   float center = exp(-dot(p, p) * 6.0);
@@ -690,6 +698,7 @@ export class TreeParticles {
       u_scatter: { value: 0 },
       u_scatterTwist: { value: 1.35 },
       u_countdown: { value: -1 },
+      u_countdownRestore: { value: 0 },
       u_digits: { value: null },
       u_intro: { value: 0 },
       u_palette: {
@@ -727,6 +736,7 @@ export class TreeParticles {
       u_countdownVisibility: { value: 1 },
       u_starBody: { value: new THREE.Vector3(...initialTheme.starBody) },
       u_starCore: { value: new THREE.Vector3(...initialTheme.starCore) },
+      u_depthOnly: { value: false },
     };
     this.starMaterial = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -740,6 +750,17 @@ export class TreeParticles {
     });
     this.starPoints = new THREE.Points(this.starGeometry, this.starMaterial);
     this.starPoints.frustumCulled = false;
+    this._starHitPoint = new THREE.Vector3();
+    // 照片场景先写入星体轮廓的深度，沿用主场景合成好的星光颜色。
+    this.starDepthPoints = new THREE.Points(this.starGeometry, new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: { ...this.starUniforms, u_depthOnly: { value: true } },
+      vertexShader: STAR_VS,
+      fragmentShader: STAR_FS,
+      colorWrite: false,
+      depthWrite: true,
+    }));
+    this.starDepthPoints.frustumCulled = false;
 
     // 点缀夜空与前景的大六瓣冰晶雪花
     const bigRng = new RNG(992026);
@@ -1079,18 +1100,20 @@ export class TreeParticles {
     this.uniforms.u_digits.value ??= createDigitTexture();
   }
 
-  update(dt, elapsed, pixelScale, scatterFactor, introProgress = 1, countdown = -1) {
+  update(dt, elapsed, pixelScale, scatterFactor, introProgress = 1, countdown = -1, countdownRestore = 0) {
     this.uniforms.u_time.value = elapsed;
     this.uniforms.u_pixelScale.value = pixelScale;
     this.uniforms.u_scatter.value = scatterFactor;
     this.uniforms.u_intro.value = introProgress;
     this.uniforms.u_countdown.value = countdown;
+    this.uniforms.u_countdownRestore.value = countdownRestore;
 
     this.starUniforms.u_time.value = elapsed;
     this.starUniforms.u_pixelScale.value = pixelScale;
     this.starUniforms.u_scatter.value = scatterFactor;
     this.starUniforms.u_intro.value = introProgress;
-    this.starUniforms.u_countdownVisibility.value = 1 - smooth(countdown / 0.58) * (1 - smooth(scatterFactor));
+    this.starUniforms.u_countdownVisibility.value = 1 - smooth(countdown / 0.58) *
+      (1 - smooth(scatterFactor)) * (1 - countdownRestore);
 
     this.bigSnowUniforms.u_time.value = elapsed;
     this.bigSnowUniforms.u_pixelScale.value = pixelScale;
@@ -1120,12 +1143,44 @@ export class TreeParticles {
     this.bigSnowUniforms.u_tint.value.set(p2.x / tintMax, p2.y / tintMax, p2.z / tintMax);
   }
 
+  starBodyDepthAtNDC(camera, ndcX, ndcY, width, height, hardwarePointLimit) {
+    const u = this.starUniforms;
+    const reveal = smooth((u.u_intro.value - 0.70) / 0.22) * u.u_countdownVisibility.value;
+    if (reveal <= 0.001) return Infinity;
+
+    const star = this._starHitPoint.fromBufferAttribute(this.starGeometry.getAttribute('position'), 0);
+    star.y = THREE.MathUtils.lerp(star.y, STAR_SCATTER_HEIGHT, smooth(u.u_scatter.value));
+    camera.updateMatrixWorld();
+    this.starPoints.localToWorld(star).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -star.z;
+    if (depth < camera.near || depth > camera.far) return Infinity;
+
+    star.applyMatrix4(camera.projectionMatrix);
+    const pop = reveal * (1 + 0.34 * Math.sin(Math.PI * reveal));
+    const pointSize = clamp(1.62 * STAR_UV_SCALE * u.u_pixelScale.value * pop / Math.max(depth, 0.1),
+      2, Math.min(STAR_PIXEL_LIMIT, hardwarePointLimit));
+    const units = STAR_UV_SCALE / (pointSize * STAR_OUTLINE_SCALE);
+    const x = (ndcX - star.x) * width * units;
+    const y = (ndcY - star.y) * height * units;
+    if (Math.abs(x) > 1 || Math.abs(y) > 1) return Infinity;
+
+    // 与深度着色器共用星形顶点，星芒范围内仍可命中后方照片。
+    let inside = false;
+    for (let i = 0; i < STAR_OUTLINE.length; i++) {
+      const [ax, ay] = STAR_OUTLINE[i];
+      const [bx, by] = STAR_OUTLINE[(i + 1) % STAR_OUTLINE.length];
+      if ((ay > y) !== (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)) inside = !inside;
+    }
+    return inside ? depth : Infinity;
+  }
+
   dispose() {
     this.uniforms.u_digits.value?.dispose();
     this.geometry.dispose();
     this.material.dispose();
     this.starGeometry.dispose();
     this.starMaterial.dispose();
+    this.starDepthPoints.material.dispose();
     this.bigSnowGeometry.dispose();
     this.bigSnowMaterial.dispose();
   }

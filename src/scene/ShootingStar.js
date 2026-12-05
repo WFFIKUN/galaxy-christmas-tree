@@ -27,7 +27,7 @@ void main() {
 `;
 
 export class ShootingStar {
-  constructor() {
+  constructor(initialDelay = 3.5) {
     this.positions = new Float32Array(12);
     this.geometry = new THREE.BufferGeometry();
     this.posAttr = new THREE.BufferAttribute(this.positions, 3);
@@ -61,11 +61,11 @@ export class ShootingStar {
     this.mesh.visible = false;
 
     this.active = false;
-    this.cooldown = 3.5;
+    this.cooldown = initialDelay;
     this.age = 0;
-    this.duration = 1.1;
+    this.duration = 1.4;
     this.speed = 24;
-    this.trailLength = 9;
+    this.trailLength = 16;
     this.halfWidth = 0.22;
 
     this.startPos = new THREE.Vector3();
@@ -108,9 +108,9 @@ export class ShootingStar {
       .addScaledVector(this._forwardXZ, travelDepth)
       .normalize();
 
-    this.duration = 0.9 + Math.random() * 0.45;
+    this.duration = 1.2 + Math.random() * 0.45;
     this.speed = 21 + Math.random() * 9;
-    this.trailLength = 7.5 + Math.random() * 4.0;
+    this.trailLength = 13 + Math.random() * 6;
     this.halfWidth = 0.18 + Math.random() * 0.08;
     this.age = 0;
     this.active = true;

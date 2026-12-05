@@ -129,6 +129,21 @@ function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
   return { x, y, start, color, sprite, scale, sparks };
 }
 
+function makeSideBursts(palette, compact) {
+  const sides = ['left', 'left', 'right', 'left', 'right', 'right', 'right', 'left', 'right', 'left'];
+  return sides.slice(0, compact ? 8 : sides.length).map((direction, index) => {
+    const offset = (index * 29 % 53) / 53;
+    const tier = (index * 19 % 47) / 47;
+    const side = compact ? 0.24 + 0.10 * offset : 0.18 + 0.16 * offset;
+    const x = direction === 'left' ? side : 1 - side;
+    const y = 0.19 + 0.37 * tier;
+    const start = 0.48 + 0.5 * index;
+    const [color, sprite] = palette[(index * 3 + Math.floor(index / 4)) % palette.length];
+    const radius = (compact ? 0.72 : 0.86) + 0.31 * tier;
+    return makeBurst(x, y, start, color, sprite, radius, compact ? 42 : 62);
+  });
+}
+
 const burstRadius = (burst, width, height) => Math.min(width * 0.46, height * 0.34, 325) * burst.scale;
 const burstTravel = (radius, age) => (1 - Math.exp(-Math.max(0, age) * 3.1)) * radius;
 
@@ -223,7 +238,7 @@ export class BlessingFinale {
     this.canvas.hidden = true;
   }
 
-  play(blessing, complete) {
+  play(blessing, complete, { standalone = false } = {}) {
     this.cancel();
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
@@ -240,7 +255,10 @@ export class BlessingFinale {
     const rose = sparkSprite('#ff826f');
     const blue = sparkSprite('#a2bbff');
     const pearl = sparkSprite('#e9a9ff');
-    const bursts = reduced ? [] : [
+    const bursts = reduced ? [] : standalone ? makeSideBursts(
+      [['#ffc877', amber], ['#ffad92', rose], ['#b9caff', blue], ['#f2bdff', pearl]],
+      window.innerWidth <= 820
+    ) : [
       makeBurst(0.17, 0.25, 0.54, '#ffc877', amber, 1.03),
       makeBurst(0.80, 0.21, 0.72, '#b9caff', blue, 0.94),
       makeBurst(0.31, 0.40, 0.94, '#ffad92', rose, 0.85),
@@ -248,7 +266,9 @@ export class BlessingFinale {
       makeBurst(0.105, 0.51, 1.47, '#b9caff', blue, 0.69),
       makeBurst(0.89, 0.55, 1.67, '#f2bdff', pearl, 0.81),
     ];
-    const centerBurst = reduced ? null : makeBurst(0.5, 0.49, CENTER_BURST_START, GOLD, amber, 1, 304);
+    const centerBurst = reduced ? null : makeBurst(
+      0.5, 0.49, standalone ? bursts.at(-1).start + 0.95 : CENTER_BURST_START, GOLD, amber, 1, 304
+    );
     const textStart = centerBurst ? centerBurst.start + 0.30 : 0;
     let width = 0;
     let height = 0;

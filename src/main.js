@@ -72,6 +72,8 @@ async function start() {
     },
     onFocusChange: () => controls?.syncModeUI(),
     onReticleUpdate: (st) => controls?.updateReticle(st),
+    onPhotoFireworksChange: (playing, failed) => controls?.syncPhotoFireworksUI(playing, failed),
+    playFireworksWithoutPhotos: (complete) => controls.playFireworksWithoutPhotos(complete),
   });
 
   const handController = new HandController({

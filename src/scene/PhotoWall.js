@@ -199,7 +199,7 @@ export class PhotoWall {
       opacity: 1,
       toneMapped: false,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true,
     });
     const photoMesh = new THREE.Mesh(this.sharedPhotoGeom, photoMat);
     photoMesh.position.z = 0.020;
@@ -209,7 +209,7 @@ export class PhotoWall {
       transparent: true,
       toneMapped: false,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true,
     });
     const rim = new THREE.Mesh(this.sharedRimGeom, metal);
     const back = new THREE.Mesh(this.sharedBackGeom, photoMat);
@@ -224,7 +224,7 @@ export class PhotoWall {
       opacity: 0,
       toneMapped: false,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true,
       side: THREE.DoubleSide,
     });
     const frameMesh = new THREE.Mesh(this.sharedFrameGeom, frameMat);
@@ -338,7 +338,7 @@ export class PhotoWall {
     return item.isFocused ? FLIP_SECONDS - item.flipTime : FLIP_SECONDS;
   }
 
-  pickAtScreenPoint(camera, ndcX, ndcY, viewportHeight, padding = 0) {
+  pickAtScreenPoint(camera, ndcX, ndcY, viewportHeight, padding = 0, occlusionDepth = Infinity) {
     if (!this.shouldRender() || Math.abs(ndcX) > 1 || Math.abs(ndcY) > 1) return null;
     camera.updateMatrixWorld();
     this._raycaster.setFromCamera(this._pointer.set(ndcX, ndcY), camera);
@@ -362,6 +362,10 @@ export class PhotoWall {
       if (t <= 0) continue;
       ray.at(t, this._worldPos);
       const radius = Math.hypot(this._worldPos.x, this._worldPos.y);
+      if (Number.isFinite(occlusionDepth)) {
+        const hitDepth = -this._worldPos.applyMatrix4(matrix).applyMatrix4(camera.matrixWorldInverse).z;
+        if (hitDepth > occlusionDepth) continue;
+      }
       const scale = item.cardGroup.scale.x;
       const distance = t * scale;
       if (radius <= this.photoRadius && distance < nearest) {
