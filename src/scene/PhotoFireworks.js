@@ -5,12 +5,27 @@ const FOV = 36;
 const VIEW_HEIGHT = 2 * DISTANCE * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
 const SHOT_SECONDS = 4.55;
 const LAUNCH_SECONDS = 0.64;
+const STAGGER_SECONDS = 1;
 const PHOTO_CUTOFF = 1.2;
 const SPARK_RAYS = 228;
 const SPARK_TAIL = 6;
 
-export function fireworkPhotoLayout(width, height, aspect, index) {
+const PORTRAIT_SLOTS = {
+  2: [[0.75, 0.23, 0.39], [0.25, 0.23, 0.39]],
+  3: [[0.75, 0.13, 0.39], [0.25, 0.13, 0.39], [0.50, 0.33, 0.52]],
+};
+
+export function fireworkPhotoLayout(width, height, aspect, index, slots = 1) {
   const compact = width / height < PHOTO_CUTOFF;
+  if (compact && slots > 1) {
+    const [x, y, widthRatio] = PORTRAIT_SLOTS[slots][index];
+    const photoWidth = Math.min(width * widthRatio, height * (slots === 2 ? 0.24 : 0.16) * aspect);
+    return { x: width * x, y: height * y, width: photoWidth, height: photoWidth / aspect };
+  }
+  if (slots === 3 && index !== 1) {
+    const photoWidth = Math.min(width * 0.25, height * 0.28 * aspect);
+    return { x: width * 0.82, y: height * (index === 0 ? 0.28 : 0.67), width: photoWidth, height: photoWidth / aspect };
+  }
   const right = index % 2 === 0;
   const photoWidth = Math.min(width * (compact ? 0.83 : 0.27), height * (compact ? 0.28 : 0.50) * aspect);
   return {
@@ -197,18 +212,11 @@ void main() {
 }
 `;
 
-export class PhotoFireworks {
-  constructor(onChange = () => {}, decode = loadPhoto, playWithoutPhotos = complete => complete()) {
-    this.onChange = onChange;
-    this.decode = decode;
-    this.playWithoutPhotos = playWithoutPhotos;
-    this.run = null;
-    this.scene = new THREE.Scene();
-    this.scene.visible = false;
-    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 30);
-    this.camera.position.z = DISTANCE;
+class PhotoFirework {
+  constructor() {
+    this.shot = null;
     this.stage = new THREE.Group();
-    this.scene.add(this.stage);
+    this.stage.visible = false;
 
     this.uniforms = {
       u_age: { value: 0 },
@@ -275,6 +283,84 @@ export class PhotoFireworks {
     this.stage.add(this.backdrop, this.detail, this.photo, this.sparks);
   }
 
+  clear() {
+    if (!this.shot) return;
+    this.shot = null;
+    this.stage.visible = false;
+    this.photo.geometry.dispose();
+    this.photo.geometry = new THREE.BufferGeometry();
+    const image = this.detail.material.uniforms.u_image;
+    image.value?.dispose();
+    image.value = null;
+    this.detail.visible = false;
+  }
+
+  start({ index, cloud }, reducedMotion) {
+    this.uniforms.u_motion.value = reducedMotion ? 0 : 1;
+    this.photo.geometry.setAttribute('position', new THREE.BufferAttribute(cloud.positions, 3));
+    this.photo.geometry.setAttribute('aColor', new THREE.BufferAttribute(cloud.colors, 3));
+    this.photo.geometry.setAttribute('aOpacity', new THREE.BufferAttribute(cloud.opacity, 1));
+    if (cloud.source) {
+      const texture = new THREE.Texture(cloud.source);
+      texture.needsUpdate = true;
+      this.detail.material.uniforms.u_image.value = texture;
+    }
+    this.shot = { age: 0, index, aspect: cloud.aspect, cols: cloud.width, rows: cloud.height };
+  }
+
+  update(dt, width, height, accent, slot, slots) {
+    const shot = this.shot;
+    if (!shot) return false;
+    shot.age += dt;
+    if (shot.age >= SHOT_SECONDS) {
+      this.clear();
+      return false;
+    }
+    const box = fireworkPhotoLayout(width, height, shot.aspect, slots === 1 ? shot.index : slot, slots);
+    const units = VIEW_HEIGHT / height;
+    const compact = width / height < PHOTO_CUTOFF;
+    const sparkHalfWidth = slots === 1 ? width / 2 : width * (compact ? 0.24 : 0.18);
+    const sparkHalfHeight = slots > 1 && compact ? height * 0.16 : height * 0.33;
+    this.stage.position.set((box.x - width * 0.5) * units, (height * 0.5 - box.y) * units, 0);
+    this.uniforms.u_extent.value.set(box.width * units, box.height * units);
+    this.uniforms.u_sparkExtent.value.set(
+      Math.min(box.x, width - box.x, sparkHalfWidth) * 0.94 * units,
+      Math.min(Math.min(box.y, height - box.y) * 0.78, sparkHalfHeight) * units
+    );
+    this.uniforms.u_sparkSize.value = THREE.MathUtils.clamp(height / 240, 2.3, 4.6);
+    this.uniforms.u_age.value = shot.age;
+    this.uniforms.u_size.value = Math.max(1.15, Math.min(box.width / shot.cols, box.height / shot.rows) * 1.58);
+    this.uniforms.u_accent.value.set(accent).convertLinearToSRGB();
+    this.backdrop.scale.set(1.23 * box.width * units, 1.23 * box.height * units, 1);
+    this.uniforms.u_detail.value = THREE.MathUtils.smoothstep(shot.age, 1.52, 2.02) *
+      (1 - THREE.MathUtils.smoothstep(shot.age, 3.10, 3.62));
+    this.detail.scale.set(box.width * units, box.height * units, 1);
+    this.detail.visible = this.uniforms.u_detail.value > 0.001 && this.detail.material.uniforms.u_image.value !== null;
+    this.stage.visible = true;
+    return true;
+  }
+
+  dispose() {
+    for (const mesh of [this.backdrop, this.detail, this.photo, this.sparks]) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+  }
+}
+
+export class PhotoFireworks {
+  constructor(onChange = () => {}, decode = loadPhoto, playWithoutPhotos = complete => complete()) {
+    this.onChange = onChange;
+    this.decode = decode;
+    this.playWithoutPhotos = playWithoutPhotos;
+    this.run = null;
+    this.slots = [];
+    this.scene = new THREE.Scene();
+    this.scene.visible = false;
+    this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 30);
+    this.camera.position.z = DISTANCE;
+  }
+
   get playing() {
     return this.run !== null;
   }
@@ -285,32 +371,40 @@ export class PhotoFireworks {
 
   start(photos, reducedMotion = false) {
     if (this.playing) return false;
-    const run = { photos: [...photos], index: 0, shown: 0, shot: null, plainStarted: false };
+    const count = Math.min(3, Math.ceil(photos.length / 6));
+    while (this.slots.length < count) {
+      const firework = new PhotoFirework();
+      this.slots.push(firework);
+      this.scene.add(firework.stage);
+    }
+    const run = {
+      photos: [...photos],
+      slots: this.slots.slice(0, count),
+      reducedMotion,
+      index: 0,
+      shown: 0,
+      pending: null,
+      loading: false,
+      launchDelay: 0,
+      plainStarted: false,
+    };
     this.run = run;
-    this.uniforms.u_motion.value = reducedMotion ? 0 : 1;
     this.onChange(true);
-    if (this.hasPhotos) this._next(run);
+    if (count) this._loadNext(run);
     return true;
   }
 
   stop(failed = false) {
-    if (!this.playing) return;
+    if (!this.run) return;
+    const { slots } = this.run;
     this.run = null;
     this.scene.visible = false;
-    this._clearPhoto();
+    for (const firework of slots) firework.clear();
     this.onChange(false, failed);
   }
 
-  _clearPhoto() {
-    this.photo.geometry.dispose();
-    this.photo.geometry = new THREE.BufferGeometry();
-    const image = this.detail.material.uniforms.u_image;
-    image.value?.dispose();
-    image.value = null;
-    this.detail.visible = false;
-  }
-
-  async _next(run) {
+  async _loadNext(run) {
+    run.loading = true;
     while (this.run === run && run.index < run.photos.length) {
       const index = run.index++;
       let cloud;
@@ -320,20 +414,11 @@ export class PhotoFireworks {
         continue;
       }
       if (this.run !== run || !cloud.positions.length) continue;
-      this._clearPhoto();
-      this.photo.geometry.setAttribute('position', new THREE.BufferAttribute(cloud.positions, 3));
-      this.photo.geometry.setAttribute('aColor', new THREE.BufferAttribute(cloud.colors, 3));
-      this.photo.geometry.setAttribute('aOpacity', new THREE.BufferAttribute(cloud.opacity, 1));
-      if (cloud.source) {
-        const texture = new THREE.Texture(cloud.source);
-        texture.needsUpdate = true;
-        this.detail.material.uniforms.u_image.value = texture;
-      }
-      run.shot = { age: 0, index, aspect: cloud.aspect, cols: cloud.width, rows: cloud.height };
-      run.shown++;
-      return;
+      run.pending = { index, cloud };
+      break;
     }
-    if (this.run === run) this.stop(run.shown === 0);
+    run.loading = false;
+    if (this.run === run && !run.pending && !this.scene.visible) this.stop(run.shown === 0);
   }
 
   update(dt, ready, width, height, accent = '#ffcf87') {
@@ -348,44 +433,36 @@ export class PhotoFireworks {
       }
       return;
     }
-    if (!run.shot) return;
-    const shot = run.shot;
-    shot.age += dt;
-    if (shot.age >= SHOT_SECONDS) {
-      this.scene.visible = false;
-      run.shot = null;
-      this._next(run);
-      return;
+
+    const count = run.slots.length;
+    run.launchDelay = Math.max(0, run.launchDelay - dt);
+    if (run.pending && run.launchDelay === 0) {
+      const firework = run.slots.find((effect) => !effect.shot);
+      if (firework) {
+        firework.start(run.pending, run.reducedMotion);
+        run.pending = null;
+        run.launchDelay = count > 1 ? STAGGER_SECONDS : 0;
+        run.shown++;
+      }
     }
-    if (this.camera.aspect !== width / height) {
+
+    let visible = false;
+    for (const [slot, firework] of run.slots.entries()) {
+      if (firework.update(dt, width, height, accent, slot, count)) visible = true;
+    }
+    this.scene.visible = visible;
+    if (visible && this.camera.aspect !== width / height) {
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
     }
-    const box = fireworkPhotoLayout(width, height, shot.aspect, shot.index);
-    const units = VIEW_HEIGHT / height;
-    this.stage.position.set((box.x - width * 0.5) * units, (height * 0.5 - box.y) * units, 0);
-    this.uniforms.u_extent.value.set(box.width * units, box.height * units);
-    this.uniforms.u_sparkExtent.value.set(
-      Math.min(box.x, width - box.x) * 0.94 * units,
-      Math.min(Math.min(box.y, height - box.y) * 0.78, height * 0.33) * units
-    );
-    this.uniforms.u_sparkSize.value = THREE.MathUtils.clamp(height / 240, 2.3, 4.6);
-    this.uniforms.u_age.value = shot.age;
-    this.uniforms.u_size.value = Math.max(1.15, Math.min(box.width / shot.cols, box.height / shot.rows) * 1.58);
-    this.uniforms.u_accent.value.set(accent).convertLinearToSRGB();
-    this.backdrop.scale.set(1.23 * box.width * units, 1.23 * box.height * units, 1);
-    this.uniforms.u_detail.value = THREE.MathUtils.smoothstep(shot.age, 1.52, 2.02) *
-      (1 - THREE.MathUtils.smoothstep(shot.age, 3.10, 3.62));
-    this.detail.scale.set(box.width * units, box.height * units, 1);
-    this.detail.visible = this.uniforms.u_detail.value > 0.001 && this.detail.material.uniforms.u_image.value !== null;
-    this.scene.visible = true;
+    if (!run.loading && !run.pending && (count > 1 || !visible)) {
+      if (run.index < run.photos.length) this._loadNext(run);
+      else if (!visible) this.stop(run.shown === 0);
+    }
   }
 
   dispose() {
     this.stop();
-    for (const mesh of [this.backdrop, this.detail, this.photo, this.sparks]) {
-      mesh.geometry.dispose();
-      mesh.material.dispose();
-    }
+    for (const firework of this.slots) firework.dispose();
   }
 }
