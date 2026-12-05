@@ -120,6 +120,10 @@ export class Controls {
         captureTree: () => this.experience.captureTreePosterFrame(),
       }));
     }
+
+    if (this.experience.mobile || window.innerWidth <= 820) {
+      this.setToolbarHidden(true);
+    }
   }
 
   _loadBlessing() {

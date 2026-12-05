@@ -104,6 +104,10 @@ body {
   right: clamp(10px, 2vw, 24px);
   top: max(14px, env(safe-area-inset-top));
   z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   min-height: 32px;
   padding: 0 12px;
   border-radius: 999px;
@@ -507,9 +511,30 @@ select:focus-visible,
   }
 
   .toolbar-restore {
-    top: auto;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
-    right: 14px;
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
+    bottom: auto;
+    right: 12px;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 232, 204, 0.24);
+    background: rgba(14, 10, 20, 0.36);
+    color: var(--accent);
+    box-shadow: 0 0 12px rgba(0, 0, 0, 0.35), 0 0 8px var(--accent-soft);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .toolbar-restore::before {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+
+  .toolbar-restore-label {
+    display: none;
   }
 
   body.toolbar-hidden .toolbar {

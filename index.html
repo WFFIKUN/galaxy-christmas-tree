@@ -56,7 +56,12 @@
     <button id="btn-full" class="tool-btn" title="切换全屏 (F)" aria-label="切换全屏">全屏</button>
     <button id="btn-toolbar-hide" class="tool-btn" title="隐藏控制栏 (H)" aria-label="隐藏控制栏">隐藏</button>
   </div>
-  <button id="btn-toolbar-show" class="toolbar-restore hidden" type="button" title="显示控制栏 (H)" aria-label="显示控制栏">显示</button>
+  <button id="btn-toolbar-show" class="toolbar-restore hidden" type="button" title="显示控制栏 (H)" aria-label="显示控制栏">
+    <svg class="toolbar-restore-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+    <span class="toolbar-restore-label">显示</span>
+  </button>
 
   <div id="intro-poetry" class="intro-poetry hidden" aria-hidden="true">
     <div id="poetry-letter" class="poetry-letter" title="点击编辑祝福文字">
