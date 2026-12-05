@@ -55,10 +55,25 @@ void main() {
   float depth = 0.48 + 0.52 * smoothstep(-0.65, 0.65, v_facing);
 
   float leadGlow = exp(-pow((v_progress - ribbonFront) * 18.0, 2.0)) * (1.0 - smoothstep(0.74, 0.86, u_intro));
-  float intensity = 0.048 * center * shimmer * envelope * fadeScatter * reveal;
-  vec3 col = u_ribbonColor * depth * intensity + u_ribbonColor * leadGlow * center * 0.18;
 
-  fragColor = vec4(col, intensity + leadGlow * 0.08);
+  float c1 = fract(u_time * 0.155);
+  float c2 = fract(u_time * 0.155 + 0.5);
+  float d1 = v_progress - c1;
+  if (d1 > 0.5) d1 -= 1.0; else if (d1 < -0.5) d1 += 1.0;
+  float comet1 = exp(-pow(d1 * (d1 > 0.0 ? 34.0 : 11.5), 2.0));
+
+  float d2 = v_progress - c2;
+  if (d2 > 0.5) d2 -= 1.0; else if (d2 < -0.5) d2 += 1.0;
+  float comet2 = exp(-pow(d2 * (d2 > 0.0 ? 34.0 : 11.5), 2.0)) * 0.72;
+
+  float comet = (comet1 + comet2) * smoothstep(0.85, 1.0, u_intro) * fadeScatter * envelope;
+
+  float intensity = 0.048 * center * shimmer * envelope * fadeScatter * reveal;
+  vec3 col = u_ribbonColor * depth * intensity
+           + u_ribbonColor * leadGlow * center * 0.18
+           + (u_ribbonColor * 0.16 + vec3(0.08, 0.07, 0.05)) * comet * center * depth;
+
+  fragColor = vec4(col, intensity + leadGlow * 0.08 + comet * center * 0.06);
 }
 `;
 

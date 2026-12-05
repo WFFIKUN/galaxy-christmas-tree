@@ -80,6 +80,7 @@ async function start() {
     onStateChange: (st) => controls?.handleCamState(st),
     onGestureLabel: (text, active) => controls?.handleGestureLabel(text, active),
     onModeCommand: (mode) => {
+      if (mode === 'SCATTER' && experience.mode === 'FOCUS') return;
       if (experience.mode !== mode) {
         experience.setMode(mode);
         controls?.syncModeUI();
@@ -91,11 +92,7 @@ async function start() {
     onPinchGrab: (ndcX, ndcY) => {
       experience.grabNearestPhoto(ndcX, ndcY, true);
     },
-    onPinchRelease: () => {
-      if (experience.mode === 'FOCUS') {
-        experience.exitFocus();
-      }
-    },
+    onPinchRelease: () => experience.releasePinchedPhoto(),
     onPinchSpark: (ndcX, ndcY) => {
       experience.triggerSparkAtNDC(ndcX, ndcY);
     },

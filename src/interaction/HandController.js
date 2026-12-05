@@ -56,8 +56,8 @@ export class HandController {
       ndcX: 0,
       ndcY: 0,
       pinching: false,
+      aimFrozen: false,
       zoomFactor: null,
-      version: 0,
     };
 
     this.mobile =
@@ -238,6 +238,7 @@ export class HandController {
     this.rafId = requestAnimationFrame(() => this._loop());
 
     const now = performance.now();
+    const wasDetected = this.handState.detected;
     const dt = this.lastFrameTs ? Math.min((now - this.lastFrameTs) / 1000, 0.08) : 0.016;
     this.lastFrameTs = now;
 
@@ -266,7 +267,7 @@ export class HandController {
       }
     }
 
-    if (this.handState.detected) {
+    if (this.handState.detected || wasDetected) {
       this.onFrame(this.handState, dt);
     }
   }
@@ -275,8 +276,8 @@ export class HandController {
     if (!lm) {
       this.handState.detected = false;
       this.handState.pinching = false;
+      this.handState.aimFrozen = false;
       this.handState.zoomFactor = null;
-      this.handState.version += 1;
       this.smoothedPalmSpan = null;
       this.pendingMode = null;
       this.isPinching = false;
@@ -308,22 +309,17 @@ export class HandController {
     const openScore = sumDist / (4 * palmSize);
     const pinchRatio = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / palmSize;
 
-    // 捏合准星坐标：取拇指与食指中点，映射到全屏 [0..1]；接近/正在捏合时锁定防抖
+    // 手指接近闭合时提前锁住准星，避免捏合动作本身带偏位置。
     const midX = (lm[4].x + lm[8].x) * 0.5;
     const midY = (lm[4].y + lm[8].y) * 0.5;
     const rawPx = Math.max(0, Math.min(1, (1 - midX - 0.10) / 0.80));
     const rawPy = Math.max(0, Math.min(1, (midY - 0.10) / 0.80));
-    if (!wasDetected) {
+    if (!wasDetected || pinchRatio >= 0.44) {
       this.handState.pointerX = rawPx;
       this.handState.pointerY = rawPy;
-    } else if (pinchRatio >= 0.44) {
-      this.handState.pointerX += (rawPx - this.handState.pointerX) * 0.40;
-      this.handState.pointerY += (rawPy - this.handState.pointerY) * 0.40;
     }
     this.handState.ndcX = this.handState.pointerX * 2 - 1;
     this.handState.ndcY = 1 - this.handState.pointerY * 2;
-    this.handState.pinching = pinchRatio < 0.36;
-    this.handState.version += 1;
 
     // 计算不受握拳/张掌/捏合影响的手掌刚性骨架尺寸，估算手距离摄像头的远近
     const aspect =
@@ -348,14 +344,13 @@ export class HandController {
 
     if (pinchRatio < 0.36) {
       this.pinchReleaseSince = 0;
+      const started = !this.isPinching;
+      this.isPinching = true;
       const ndcX = this.handState.ndcX;
       const ndcY = this.handState.ndcY;
       if (this.hasPhotos()) {
         label = '捏合 · 聚焦照片';
-        if (!this.isPinching) {
-          this.isPinching = true;
-          this.onPinchGrab(ndcX, ndcY);
-        }
+        if (started) this.onPinchGrab(ndcX, ndcY);
       } else {
         label = '捏合 · 撒落星光';
         if (now - this.lastPinchBurstTs > 650) {
@@ -378,19 +373,21 @@ export class HandController {
         }
       }
 
-      if (openScore > 1.72) {
+      if (this.isPinching) {
+        this.pendingMode = null;
+      } else if (openScore > 1.72) {
         label = '张掌 · 星云散开';
-        this.isPinching = false;
         this._debounceMode('SCATTER', now);
       } else if (openScore < 1.18) {
         label = '握拳 · 聚合成树';
-        this.isPinching = false;
         this._debounceMode('TREE', now);
       } else {
         this.pendingMode = null;
       }
     }
 
+    this.handState.pinching = this.isPinching;
+    this.handState.aimFrozen = pinchRatio < 0.44 || this.isPinching;
     this._emitLabel(label, true);
   }
 
@@ -450,8 +447,8 @@ export class HandController {
     cancelAnimationFrame(this.rafId);
     this.handState.detected = false;
     this.handState.pinching = false;
+    this.handState.aimFrozen = false;
     this.handState.zoomFactor = null;
-    this.handState.version += 1;
     this.smoothedPalmSpan = null;
     this.isPinching = false;
     this.pinchReleaseSince = 0;
@@ -472,6 +469,7 @@ export class HandController {
     if (this.previewCanvas && this.previewCtx) {
       this.previewCtx.clearRect(0, 0, this.previewCanvas.width, this.previewCanvas.height);
     }
+    this.onFrame(this.handState, 0);
     this.onStateChange({ active: false, loading: false, message: '摄像头已关闭' });
   }
 

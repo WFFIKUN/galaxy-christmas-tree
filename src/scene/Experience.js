@@ -3,6 +3,7 @@ import { THEMES, QUALITY_PRESETS } from '../config/themes.js';
 import { TreeParticles } from './TreeParticles.js';
 import { RibbonMesh } from './RibbonMesh.js';
 import { SparkBurst } from './SparkBurst.js';
+import { ShootingStar } from './ShootingStar.js';
 import { PhotoWall } from './PhotoWall.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -50,6 +51,7 @@ uniform float u_aspect;
 uniform vec3 u_skyBase;
 uniform vec3 u_skyGlow;
 uniform vec3 u_floorHaze;
+uniform float u_time;
 varying vec2 vUv;
 
 void main() {
@@ -65,7 +67,10 @@ void main() {
   sky += u_floorHaze * haze;
 
   float vig = 1.0 - 0.24 * smoothstep(0.28, 1.32, length(uv));
-  gl_FragColor = vec4((color + sky) * vig, 1.0);
+  vec3 finalCol = (color + sky) * vig;
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + fract(u_time * 13.7) * 64.0, vec2(0.06711056, 0.00583715))));
+  finalCol += (ign - 0.5) * (1.35 / 255.0);
+  gl_FragColor = vec4(max(finalCol, vec3(0.0)), 1.0);
 }
 `;
 
@@ -103,10 +108,13 @@ export class Experience {
     this.modeBeforeFocus = 'TREE';
     this.focusedPhotoId = null;
     this.hoveredPhotoId = null;
+    this.photoFocusFromPinch = false;
+    this.photoReleaseAt = Infinity;
     this.gesturePerformanceMode = false;
-    this._lastHandHoverVersion = -1;
-    this._lastHoverCheckTs = 0;
+    this._handAim = new THREE.Vector2();
+    this._reticleVisible = false;
     this.scatterFactor = 0;
+    this.countdownElapsed = null;
     this.autoRotate = true;
 
     this.introDuration = 3.6;
@@ -189,11 +197,13 @@ export class Experience {
     this.treeParticles = new TreeParticles(this.targetTheme);
     this.ribbonMesh = new RibbonMesh(this.targetTheme);
     this.sparkBurst = new SparkBurst();
+    this.shootingStar = new ShootingStar();
     this.photoWall = new PhotoWall(this.renderer);
 
     this.scene.add(this.treeParticles.group);
     this.scene.add(this.ribbonMesh.mesh);
     this.scene.add(this.sparkBurst.points);
+    this.scene.add(this.shootingStar.mesh);
     this.photoScene.add(this.photoWall.group);
   }
 
@@ -233,6 +243,7 @@ export class Experience {
         u_skyBase: { value: new THREE.Vector3(...this.targetTheme.skyBase) },
         u_skyGlow: { value: new THREE.Vector3(...this.targetTheme.skyGlow) },
         u_floorHaze: { value: new THREE.Vector3(...this.targetTheme.floorHaze) },
+        u_time: { value: 0 },
       },
       vertexShader: QUAD_VS,
       fragmentShader: COMPOSITE_FS,
@@ -313,48 +324,78 @@ export class Experience {
     this._emitStatus();
   }
 
-  setMode(mode) {
+  setMode(mode, { fromCountdown = false } = {}) {
+    if (!fromCountdown) this.cancelCountdown();
     if (mode !== 'FOCUS') {
       this.focusedPhotoId = null;
       this.hoveredPhotoId = null;
+      this.photoFocusFromPinch = false;
+      this.photoReleaseAt = Infinity;
       this.mode = mode === 'SCATTER' ? 'SCATTER' : 'TREE';
       this.modeBeforeFocus = this.mode;
     } else {
       this.mode = 'FOCUS';
     }
     if (this.mode !== 'SCATTER') {
+      this._reticleVisible = false;
       this.onReticleUpdate({ visible: false });
     }
     this.onFocusChange(this.focusedPhotoId);
     this._emitStatus();
   }
 
-  resolvePhotoAtNDC(ndcX, ndcY, maxMagneticDist = 0.24) {
-    if (!this.photoWall.shouldRender()) return null;
-    this._ndc.set(clamp(ndcX, -0.98, 0.98), clamp(ndcY, -0.98, 0.98));
-    this._raycaster.setFromCamera(this._ndc, this.camera);
-    const hits = this._raycaster.intersectObjects(this.photoWall.getRaycastTargets(), false);
-    if (hits.length > 0) {
-      return hits[0].object.userData.photoId;
-    }
-    return this.photoWall.pickNearestToScreenPoint(this.camera, ndcX, ndcY, null, maxMagneticDist);
+  startCountdown() {
+    if (this.mode !== 'TREE') return;
+    this.treeParticles.prepareCountdown();
+    this.countdownElapsed = 0;
+    this.countdownReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  focusPhoto(photoId) {
-    if (!photoId || !this.photoWall.hasVisiblePhotos()) return false;
+  cancelCountdown() {
+    this.countdownElapsed = null;
+  }
+
+  _advanceCountdown(dt) {
+    if (this.countdownElapsed === null || this.countdownElapsed >= 3) return;
+    this.countdownElapsed = Math.min(3, this.countdownElapsed + dt);
+    if (this.countdownElapsed === 3) this.setMode('SCATTER', { fromCountdown: true });
+  }
+
+  _updateTree(dt, pixelScale) {
+    let countdown = this.countdownElapsed ?? -1;
+    if (countdown >= 0 && this.countdownReducedMotion) {
+      countdown = Math.min(3, Math.floor(countdown) + 0.75);
+    }
+    const ornamentScatter = Math.max(this.scatterFactor, clamp(countdown / 0.65, 0, 1));
+    this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress, countdown);
+    this.ribbonMesh.update(this.elapsed, ornamentScatter, this.lerpState.ribbonColor, this.introProgress);
+  }
+
+  resolvePhotoAtNDC(ndcX, ndcY, padding = 0) {
+    return this.photoWall.pickAtScreenPoint(this.camera, ndcX, ndcY, this.canvas.clientHeight, padding);
+  }
+
+  resolveHandPhotoAtNDC(ndcX, ndcY) {
+    return this.resolvePhotoAtNDC(ndcX, ndcY, 10);
+  }
+
+  focusPhoto(photoId, fromPinch = false) {
+    if (!photoId || !this.photoWall.hasVisiblePhotos() ||
+      !this.photoWall.items.some((item) => item.id === photoId)) return false;
     if (this.mode !== 'FOCUS') {
       this.modeBeforeFocus = this.mode;
     }
     this.focusedPhotoId = photoId;
     this.hoveredPhotoId = null;
+    this._reticleVisible = false;
+    this.photoFocusFromPinch = fromPinch;
+    this.photoReleaseAt = Infinity;
     this.mode = 'FOCUS';
     // 立即刹住相机惯性，让聚焦照片稳稳停在镜头正前方
     this.targetYaw = this.yaw;
     this.targetPitch = this.pitch;
     this.targetDistance = this.distance;
     this.onReticleUpdate({ visible: false });
-    const pos = this.photoWall.getItemWorldPosition(photoId, this._tmpVec);
-    this.sparkBurst.trigger(pos, this.targetTheme.sparkColors);
     this.onFocusChange(photoId);
     this._emitStatus();
     return true;
@@ -364,22 +405,37 @@ export class Experience {
     if (!this.photoWall.hasVisiblePhotos()) return false;
     let id = null;
     if (strictTarget) {
-      id = this.hoveredPhotoId || this.resolvePhotoAtNDC(ndcX, ndcY, 0.24);
+      if (this.mode !== 'SCATTER') return false;
+      const aim = this._reticleVisible ? this._handAim : null;
+      id = aim && this.hoveredPhotoId;
       if (!id) {
-        this.triggerSparkAtNDC(ndcX, ndcY);
+        this.triggerSparkAtNDC(aim ? aim.x * 2 - 1 : ndcX, aim ? 1 - aim.y * 2 : ndcY);
         return false;
       }
     } else {
       id = this.photoWall.pickNearestToScreenPoint(this.camera, ndcX, ndcY, this.focusedPhotoId);
     }
     if (!id) return false;
-    return this.focusPhoto(id);
+    return this.focusPhoto(id, strictTarget);
+  }
+
+  releasePinchedPhoto() {
+    if (this.mode !== 'FOCUS' || !this.photoFocusFromPinch) return;
+    this.photoFocusFromPinch = false;
+    const flipRemaining = this.photoWall.focusFlipRemaining(this.focusedPhotoId);
+    if (flipRemaining > 0) {
+      this.photoReleaseAt = this.elapsed + flipRemaining + 0.55;
+    } else {
+      this.exitFocus();
+    }
   }
 
   exitFocus(nextMode) {
     if (this.mode !== 'FOCUS' && !this.focusedPhotoId) return;
     const target = nextMode || this.modeBeforeFocus || 'TREE';
     this.focusedPhotoId = null;
+    this.photoFocusFromPinch = false;
+    this.photoReleaseAt = Infinity;
     this.mode = target === 'SCATTER' ? 'SCATTER' : 'TREE';
     this.onFocusChange(null);
     this._emitStatus();
@@ -450,36 +506,48 @@ export class Experience {
     );
 
     if (showReticle) {
-      const now = performance.now();
-      if (
-        hand.version !== this._lastHandHoverVersion ||
-        now - this._lastHoverCheckTs >= 90
-      ) {
-        this._lastHandHoverVersion = hand.version;
-        this._lastHoverCheckTs = now;
-        this.hoveredPhotoId = this.resolvePhotoAtNDC(hand.ndcX, hand.ndcY, 0.24);
+      const aim = this._handAim;
+      if (!this._reticleVisible) {
+        aim.set(hand.pointerX, hand.pointerY);
+      } else if (!hand.aimFrozen) {
+        const dx = hand.pointerX - aim.x;
+        const dy = hand.pointerY - aim.y;
+        const distance = Math.hypot(dx * this.canvas.clientWidth, dy * this.canvas.clientHeight);
+        if (distance > 2.5) {
+          const rate = 14 + 8 * clamp((distance - 8) / 48, 0, 1);
+          const step = (1 - Math.exp(-dt * rate)) * (1 - 2.5 / distance);
+          aim.x += dx * step;
+          aim.y += dy * step;
+        }
       }
+      // 显示和命中共用同一准星坐标，捏合只读取已经显示的锁定结果。
+      const previous = this.hoveredPhotoId;
+      this.hoveredPhotoId = this.resolveHandPhotoAtNDC(aim.x * 2 - 1, 1 - aim.y * 2);
+      if (this.hoveredPhotoId && !previous) {
+        this.targetYaw = this.yaw;
+        this.targetPitch = this.pitch;
+        this.targetDistance = this.distance;
+      }
+      this._reticleVisible = true;
       this.onReticleUpdate({
         visible: true,
-        x: hand.pointerX,
-        y: hand.pointerY,
+        x: aim.x,
+        y: aim.y,
         locked: Boolean(this.hoveredPhotoId),
         pinching: Boolean(hand.pinching),
       });
     } else {
       this.hoveredPhotoId = null;
-      this._lastHandHoverVersion = -1;
+      this._reticleVisible = false;
       this.onReticleUpdate({ visible: false });
     }
 
     if (!hand || !hand.detected) return;
-    // 聚焦观赏照片或正在捏合时冻结手势旋转与缩放，手部轻微晃动不会带动照片抖动
-    if (this.mode === 'FOCUS' || hand.pinching) return;
-    // 准星锁定照片时适当降低旋转灵敏度，防止捏取时照片溜走
-    const lockDamp = this.hoveredPhotoId ? 0.35 : 1.0;
+    // 瞄准和捏合期间暂停手势带动的镜头旋转与缩放。
+    if (this.mode === 'FOCUS' || hand.pinching || (showReticle && (hand.aimFrozen || this.hoveredPhotoId))) return;
     const dead = 0.17;
-    const yawSpeed = 1.25 * lockDamp;
-    const pitchSpeed = 0.78 * lockDamp;
+    const yawSpeed = 1.25;
+    const pitchSpeed = 0.78;
     if (Math.abs(hand.x) > dead) {
       const excess = Math.pow(Math.abs(hand.x) - dead, 1.12);
       this.targetYaw -= Math.sign(hand.x) * excess * yawSpeed * dt;
@@ -523,7 +591,7 @@ export class Experience {
       this.photoWall.setVisible(false);
       this.treeParticles.update(0, this.elapsed, pixelScale, 0, 1);
       this.ribbonMesh.update(this.elapsed, 0, this.lerpState.ribbonColor, 1);
-      this._updateCamera();
+      this._updateCamera(false);
       this._renderFrame();
 
       const glCanvas = this.renderer.domElement;
@@ -543,8 +611,7 @@ export class Experience {
       this.photoWall.visible = prevPhotoVisible;
       this.photoWall.anyOpacityVisible = prevAnyOpacity;
       this.photoWall.group.visible = prevGroupVisible;
-      this.treeParticles.update(0, this.elapsed, pixelScale, prevScatter, prevIntro);
-      this.ribbonMesh.update(this.elapsed, prevScatter, this.lerpState.ribbonColor, prevIntro);
+      this._updateTree(0, pixelScale);
       this._updateCamera();
       this._renderFrame();
     }
@@ -615,7 +682,8 @@ export class Experience {
     this.treeParticles.setLerpedTheme(
       this.lerpState.palette,
       this.lerpState.starBody,
-      this.lerpState.starCore
+      this.lerpState.starCore,
+      this.lerpState.skyGlow
     );
 
     const cu = this.compositeMat.uniforms;
@@ -624,17 +692,21 @@ export class Experience {
     cu.u_floorHaze.value.copy(this.lerpState.floorHaze);
   }
 
-  _updateCamera() {
+  _updateCamera(frameTree = true) {
     const cp = Math.cos(this.pitch);
     const sp = Math.sin(this.pitch);
     const cy = Math.cos(this.yaw);
     const sy = Math.sin(this.yaw);
 
     const targetY = this._isPortraitPhone() ? 5.15 : 4.25;
+    const wide = frameTree && !this.mobile && window.innerWidth > 820
+      ? clamp((this.camera.aspect - 1.1) / 0.45, 0, 1)
+      : 0;
+    const distance = this.distance / (1 + 0.12 * wide * (1 - this.scatterFactor));
     this.camera.position.set(
-      this.distance * cp * cy,
-      targetY + this.distance * sp,
-      this.distance * cp * sy
+      distance * cp * cy,
+      targetY + distance * sp,
+      distance * cp * sy
     );
     this.camera.lookAt(0, targetY, 0);
   }
@@ -797,19 +869,12 @@ export class Experience {
           const rect = this.canvas.getBoundingClientRect();
           this._ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
           this._ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
-          this._raycaster.setFromCamera(this._ndc, this.camera);
-          const hits = this._raycaster.intersectObjects(this.photoWall.getRaycastTargets(), false);
-          if (hits.length > 0) {
-            const hitId = hits[0].object.userData.photoId;
-            if (this.mode === 'FOCUS' && this.focusedPhotoId === hitId) {
-              this.exitFocus();
-            } else {
-              this.focusPhoto(hitId);
-            }
-            handled = true;
-          } else if (this.mode === 'FOCUS') {
+          const hitId = this.resolvePhotoAtNDC(this._ndc.x, this._ndc.y, 4);
+          if (this.mode === 'FOCUS') {
             this.exitFocus();
             handled = true;
+          } else if (hitId) {
+            handled = this.focusPhoto(hitId);
           }
         }
         if (!handled) {
@@ -842,6 +907,7 @@ export class Experience {
       const dt = this.lastTs ? Math.min((now - this.lastTs) / 1000, 0.08) : 0.016;
       this.lastTs = now;
       this.elapsed += dt;
+      if (this.elapsed >= this.photoReleaseAt) this.exitFocus();
 
       // 开场生长动画推进
       if (this.introProgress < 1) {
@@ -863,7 +929,7 @@ export class Experience {
         }
       }
 
-      if (!this.dragging.size && this.autoRotate && this.mode !== 'FOCUS') {
+      if (!this.dragging.size && this.autoRotate && this.mode !== 'FOCUS' && !this.hoveredPhotoId) {
         const rotSpeed = this.mode === 'SCATTER' ? 0.045 : 0.08;
         this.targetYaw += dt * rotSpeed;
       }
@@ -873,19 +939,22 @@ export class Experience {
       this.pitch += (this.targetPitch - this.pitch) * camDamp;
       this.distance += (this.targetDistance - this.distance) * camDamp;
 
+      this._advanceCountdown(dt);
       const targetScatter =
         this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
           ? 1.0
           : 0.0;
       this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * 3.4));
+      if (this.countdownElapsed === 3 && this.scatterFactor > 0.998) this.cancelCountdown();
 
       this._lerpTheme(dt);
       this._updateCamera();
 
       const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
-      this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress);
-      this.ribbonMesh.update(this.elapsed, this.scatterFactor, this.lerpState.ribbonColor, this.introProgress);
+      this.compositeMat.uniforms.u_time.value = this.elapsed;
+      this._updateTree(dt, pixelScale);
       this.sparkBurst.update(dt, pixelScale);
+      this.shootingStar.update(dt, this.camera, this.introProgress, this.lerpState.ribbonColor);
       this.photoWall.update(
         dt,
         this.elapsed,
@@ -934,6 +1003,7 @@ export class Experience {
     this.treeParticles.dispose();
     this.ribbonMesh.dispose();
     this.sparkBurst.dispose();
+    this.shootingStar?.dispose();
     this.photoWall.dispose();
     this.renderer.dispose();
   }

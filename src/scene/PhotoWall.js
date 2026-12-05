@@ -8,6 +8,8 @@ const smoothstep = (a, b, x) => {
 };
 
 const GOLDEN_ANGLE = 2.399963229728653;
+const TURN = Math.PI * 2;
+const FLIP_SECONDS = 1.20;
 
 /**
  * 3D 照片挂件墙：
@@ -24,20 +26,30 @@ export class PhotoWall {
     this.anyOpacityVisible = false;
     this.themeAccent = new THREE.Color('#f9dda0');
 
-    this._tmpVec = new THREE.Vector3();
     this._camDir = new THREE.Vector3();
     this._targetPos = new THREE.Vector3();
-    this._targetQuat = new THREE.Quaternion();
     this._lookDummy = new THREE.Object3D();
     this._projVec = new THREE.Vector3();
     this._worldPos = new THREE.Vector3();
+    this._camRight = new THREE.Vector3();
+    this._camUp = new THREE.Vector3();
+    this._raycaster = new THREE.Raycaster();
+    this._pointer = new THREE.Vector2();
+    this._localRay = new THREE.Ray();
+    this._inverse = new THREE.Matrix4();
 
     this.photoRadius = 0.46;
-    this.frameSize = 1.44;
+    this.frameSize = 1.24;
     this.sharedPhotoGeom = new THREE.CircleGeometry(this.photoRadius, 64);
+    this.sharedBackGeom = this.sharedPhotoGeom.clone();
+    const backUv = this.sharedBackGeom.getAttribute('uv');
+    for (let i = 0; i < backUv.count; i++) backUv.setX(i, 1 - backUv.getX(i));
     this.sharedFrameGeom = new THREE.CircleGeometry(this.frameSize * 0.5, 64);
     this.sharedFrameTex = this._createLuminousRingTexture();
+    this.sharedRimGeom = new THREE.CylinderGeometry(0.505, 0.505, 0.038, 64, 1, true);
+    this.sharedRimGeom.rotateX(Math.PI / 2);
     this._sortList = [];
+    this._layoutList = [];
   }
 
   hasVisiblePhotos() {
@@ -68,25 +80,24 @@ export class PhotoWall {
     const size = 512;
     const cx = size / 2;
     const cy = size / 2;
-    const rInner = 160;
-    const rOuter = 198;
+    const rInner = this.photoRadius / this.frameSize * size - 2;
+    const rOuter = 209;
 
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
     const ctx = c.getContext('2d', { colorSpace: 'srgb' }) || c.getContext('2d');
 
-    // 1. 璀璨外圈柔和流光光晕（仅覆盖圆环及外侧，照片中心区保持全透明避免透色）
-    const halo = ctx.createRadialGradient(cx, cy, rInner - 2, cx, cy, 252);
-    halo.addColorStop(0, 'rgba(255, 240, 175, 0)');
-    halo.addColorStop(0.22, 'rgba(255, 240, 175, 0.85)');
-    halo.addColorStop(0.55, 'rgba(255, 214, 110, 0.40)');
-    halo.addColorStop(0.82, 'rgba(255, 195, 88, 0.12)');
+    // 光晕从金属外沿起笔，圆内留给照片。
+    const halo = ctx.createRadialGradient(cx, cy, rOuter - 1, cx, cy, 246);
+    halo.addColorStop(0, 'rgba(255, 220, 151, 0.18)');
+    halo.addColorStop(0.45, 'rgba(255, 210, 125, 0.06)');
     halo.addColorStop(1, 'rgba(255, 190, 80, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(cx, cy, 252, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(cx, cy, 246, 0, TURN);
+    ctx.arc(cx, cy, rOuter - 1, 0, TURN);
+    ctx.fill('evenodd');
 
     // 2. 亮眼金属流金圆环主体
     ctx.save();
@@ -96,20 +107,20 @@ export class PhotoWall {
     ctx.clip('evenodd');
 
     const goldGrad = ctx.createLinearGradient(cx - rOuter, cy - rOuter, cx + rOuter, cy + rOuter);
-    goldGrad.addColorStop(0, '#fffce6');
-    goldGrad.addColorStop(0.24, '#ffe594');
-    goldGrad.addColorStop(0.5, '#e8b349');
-    goldGrad.addColorStop(0.76, '#fff4bf');
-    goldGrad.addColorStop(1, '#d89d38');
+    goldGrad.addColorStop(0, '#f8dfaf');
+    goldGrad.addColorStop(0.24, '#d9a85b');
+    goldGrad.addColorStop(0.5, '#8f642f');
+    goldGrad.addColorStop(0.76, '#ebc587');
+    goldGrad.addColorStop(1, '#a27035');
     ctx.fillStyle = goldGrad;
     ctx.fillRect(0, 0, size, size);
 
     // 圆环中部高亮流光带
     const ringMid = (rInner + rOuter) * 0.5;
     const sheen = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
-    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
-    sheen.addColorStop(0.5, 'rgba(255, 250, 225, 0.30)');
-    sheen.addColorStop(1, 'rgba(255, 255, 255, 0.48)');
+    sheen.addColorStop(0, 'rgba(255, 237, 194, 0.12)');
+    sheen.addColorStop(0.58, 'rgba(255, 242, 215, 0.31)');
+    sheen.addColorStop(1, 'rgba(255, 232, 188, 0.10)');
     ctx.strokeStyle = sheen;
     ctx.lineWidth = rOuter - rInner;
     ctx.beginPath();
@@ -118,43 +129,24 @@ export class PhotoWall {
     ctx.restore();
 
     // 3. 内外高光金边描线
-    ctx.strokeStyle = 'rgba(255, 252, 232, 0.92)';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(255, 235, 190, 0.66)';
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(cx, cy, rOuter - 1.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 248, 214, 0.9)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255, 229, 179, 0.45)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(cx, cy, rInner + 2.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 4. 环上两处星芒高光闪烁点
-    const drawGlint = (angle, len) => {
-      const gx = cx + Math.cos(angle) * (rOuter - 8);
-      const gy = cy + Math.sin(angle) * (rOuter - 8);
-      ctx.save();
-      ctx.translate(gx, gy);
-      const gGlow = ctx.createRadialGradient(0, 0, 1, 0, 0, len);
-      gGlow.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-      gGlow.addColorStop(0.35, 'rgba(255, 242, 185, 0.65)');
-      gGlow.addColorStop(1, 'rgba(255, 230, 140, 0)');
-      ctx.fillStyle = gGlow;
-      ctx.beginPath();
-      ctx.arc(0, 0, len, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      for (let k = 0; k < 2; k++) {
-        ctx.beginPath();
-        ctx.ellipse(0, 0, len * 0.95, 2.2, (k * Math.PI) / 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    };
-    drawGlint(-Math.PI * 0.74, 24);
-    drawGlint(Math.PI * 0.26, 20);
+    ctx.strokeStyle = 'rgba(255, 242, 213, 0.58)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, rOuter - 5, -2.38, -1.72);
+    ctx.stroke();
 
     const frameTex = new THREE.CanvasTexture(c);
     frameTex.colorSpace = THREE.SRGBColorSpace;
@@ -163,20 +155,6 @@ export class PhotoWall {
     frameTex.magFilter = THREE.LinearFilter;
     frameTex.anisotropy = Math.min(8, this.renderer?.capabilities?.getMaxAnisotropy?.() || 4);
     return frameTex;
-  }
-
-  getRaycastTargets() {
-    return this.items.map((it) => it.photoMesh);
-  }
-
-  getItemWorldPosition(id, out = new THREE.Vector3()) {
-    const item = this.items.find((it) => it.id === id);
-    if (item) {
-      item.cardGroup.getWorldPosition(out);
-    } else {
-      out.set(0, 4.5, 0);
-    }
-    return out;
   }
 
   addPhoto({ id, dataUrl }) {
@@ -222,18 +200,28 @@ export class PhotoWall {
       toneMapped: false,
       depthWrite: false,
       depthTest: false,
-      side: THREE.DoubleSide,
     });
     const photoMesh = new THREE.Mesh(this.sharedPhotoGeom, photoMat);
-    photoMesh.userData.photoId = id;
-    photoMesh.position.z = 0.004;
+    photoMesh.position.z = 0.020;
+    const coin = new THREE.Group();
+    const metal = new THREE.MeshBasicMaterial({
+      color: '#a47944',
+      transparent: true,
+      toneMapped: false,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const rim = new THREE.Mesh(this.sharedRimGeom, metal);
+    const back = new THREE.Mesh(this.sharedBackGeom, photoMat);
+    back.rotation.y = Math.PI;
+    back.position.z = -photoMesh.position.z;
 
     const ringTint = new THREE.Color('#ffffff').lerp(this.themeAccent, 0.15);
     const frameMat = new THREE.MeshBasicMaterial({
       map: this.sharedFrameTex,
       color: ringTint,
       transparent: true,
-      opacity: 1,
+      opacity: 0,
       toneMapped: false,
       depthWrite: false,
       depthTest: false,
@@ -241,8 +229,8 @@ export class PhotoWall {
     });
     const frameMesh = new THREE.Mesh(this.sharedFrameGeom, frameMat);
 
-    cardGroup.add(frameMesh);
-    cardGroup.add(photoMesh);
+    coin.add(rim, frameMesh, back, photoMesh);
+    cardGroup.add(coin);
     this.group.add(cardGroup);
 
     const seed = (this.items.length * 1.618 + 0.37) % 1;
@@ -252,6 +240,10 @@ export class PhotoWall {
       cardW: 1.10,
       cardH: 1.10,
       cardGroup,
+      coin,
+      rim,
+      back,
+      metal,
       frameMesh,
       photoMesh,
       photoMat,
@@ -259,10 +251,17 @@ export class PhotoWall {
       tex,
       treeBase: new THREE.Vector3(),
       scatterBase: new THREE.Vector3(),
+      targetPos: new THREE.Vector3(),
+      screenPos: new THREE.Vector2(),
+      baseScreenPos: new THREE.Vector2(),
+      screenRadius: 0,
+      depth: 0,
       phase: seed * Math.PI * 2,
-      focusTilt: 0,
+      isFocused: false,
+      flipTime: FLIP_SECONDS,
+      flipStart: 0,
       currentOpacity: 0,
-      sortDistSq: 0,
+      sortDepth: 0,
     });
 
     this._relayout();
@@ -288,6 +287,7 @@ export class PhotoWall {
     item.tex.dispose();
     item.photoMat.dispose();
     item.frameMat.dispose();
+    item.metal.dispose();
   }
 
   _relayout() {
@@ -318,10 +318,11 @@ export class PhotoWall {
 
     for (const item of this.items) {
       if (this.items.length > 1 && item.id === excludeId) continue;
+      if (Number.isFinite(maxDist) && !item.cardGroup.visible) continue;
       item.cardGroup.getWorldPosition(this._worldPos);
       this._projVec.copy(this._worldPos).project(camera);
       // 过滤相机背面的点
-      if (this._projVec.z > 1) continue;
+      if (this._projVec.z < -1 || this._projVec.z > 1) continue;
       const d = Math.hypot(this._projVec.x - ndcX, this._projVec.y - ndcY);
       if (d <= maxDist && d < bestDist) {
         bestDist = d;
@@ -329,6 +330,110 @@ export class PhotoWall {
       }
     }
     return bestId || (Number.isFinite(maxDist) ? null : this.items[0].id);
+  }
+
+  focusFlipRemaining(photoId) {
+    const item = this.items.find((photo) => photo.id === photoId);
+    if (!item) return 0;
+    return item.isFocused ? FLIP_SECONDS - item.flipTime : FLIP_SECONDS;
+  }
+
+  pickAtScreenPoint(camera, ndcX, ndcY, viewportHeight, padding = 0) {
+    if (!this.shouldRender() || Math.abs(ndcX) > 1 || Math.abs(ndcY) > 1) return null;
+    camera.updateMatrixWorld();
+    this._raycaster.setFromCamera(this._pointer.set(ndcX, ndcY), camera);
+    const focalHeight = camera.projectionMatrix.elements[5] * viewportHeight * 0.5;
+    let directId = null;
+    let nearest = Infinity;
+    let edgeId = null;
+    let ambiguousEdge = false;
+
+    for (const item of this.items) {
+      if (!item.cardGroup.visible || item.currentOpacity < 0.55) continue;
+      item.photoMesh.updateWorldMatrix(true, false);
+      const matrix = item.photoMesh.matrixWorld;
+      const viewDepth = -this._worldPos.setFromMatrixPosition(matrix).applyMatrix4(camera.matrixWorldInverse).z;
+      if (viewDepth <= camera.near || viewDepth >= camera.far) continue;
+
+      // 在徽章自己的平面内测半径，跟随实际缩放、角度及远近。
+      const ray = this._localRay.copy(this._raycaster.ray).applyMatrix4(this._inverse.copy(matrix).invert());
+      if (Math.abs(ray.direction.z) < 1e-5) continue;
+      const t = -ray.origin.z / ray.direction.z;
+      if (t <= 0) continue;
+      ray.at(t, this._worldPos);
+      const radius = Math.hypot(this._worldPos.x, this._worldPos.y);
+      const scale = item.cardGroup.scale.x;
+      const distance = t * scale;
+      if (radius <= this.photoRadius && distance < nearest) {
+        directId = item.id;
+        nearest = distance;
+      } else if (padding && radius > this.photoRadius &&
+        radius <= this.photoRadius + (padding * viewDepth) / (focalHeight * scale)) {
+        ambiguousEdge ||= edgeId !== null;
+        edgeId = item.id;
+      }
+    }
+    return directId || (ambiguousEdge ? null : edgeId);
+  }
+
+  _spaceCards(camera, morph, scale, tanHalfFov) {
+    // 保留 3D 轨道深度，用相机平面的小幅偏移给相邻圆片腾出间距。
+    const layout = this._layoutList;
+    layout.length = 0;
+    const aspect = camera.aspect;
+    const compact = aspect < 0.9;
+    let fitX = 1;
+    let fitY = compact ? 1.22 : 1;
+    for (const item of this.items) {
+      item.depth = -this._projVec.copy(item.targetPos).applyMatrix4(camera.matrixWorldInverse).z;
+      if (item.depth <= camera.near) continue;
+      const halfHeight = item.depth * tanHalfFov;
+      this._projVec.copy(item.targetPos).project(camera);
+      item.screenPos.set(this._projVec.x * aspect, this._projVec.y);
+      item.screenRadius = Math.min(0.24, this.frameSize * 0.44 * scale / halfHeight);
+      if (compact) {
+        const margin = item.screenRadius + 0.025;
+        fitX = Math.min(fitX, (aspect - margin) / Math.max(0.01, Math.abs(item.screenPos.x)));
+        fitY = Math.min(fitY, (0.84 - margin) / Math.max(0.01, Math.abs(item.screenPos.y)));
+      } else if (Math.abs(item.screenPos.x) > aspect || Math.abs(item.screenPos.y) > 1) {
+        continue;
+      }
+      item.baseScreenPos.copy(item.screenPos);
+      layout.push(item);
+    }
+
+    for (const item of layout) {
+      item.screenPos.x *= Math.max(0, fitX);
+      item.screenPos.y *= fitY;
+    }
+    for (let pass = 0; pass < 4; pass++) {
+      for (let i = 0; i < layout.length; i++) {
+        const a = layout[i];
+        for (let j = i + 1; j < layout.length; j++) {
+          const b = layout[j];
+          const dx = b.screenPos.x - a.screenPos.x;
+          const dy = b.screenPos.y - a.screenPos.y;
+          const gap = a.screenRadius + b.screenRadius + 0.026;
+          const distance = Math.hypot(dx, dy);
+          if (distance >= gap) continue;
+          const push = (gap - distance) * 0.5;
+          const x = distance > 1e-6 ? dx / distance * push : push;
+          const y = distance > 1e-6 ? dy / distance * push : 0;
+          a.screenPos.x = clamp(a.screenPos.x - x, -aspect + a.screenRadius, aspect - a.screenRadius);
+          a.screenPos.y = clamp(a.screenPos.y - y, -1 + a.screenRadius, 1 - a.screenRadius);
+          b.screenPos.x = clamp(b.screenPos.x + x, -aspect + b.screenRadius, aspect - b.screenRadius);
+          b.screenPos.y = clamp(b.screenPos.y + y, -1 + b.screenRadius, 1 - b.screenRadius);
+        }
+      }
+    }
+
+    this._camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    this._camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    for (const item of layout) {
+      const worldFactor = item.depth * tanHalfFov * morph;
+      item.targetPos.addScaledVector(this._camRight, (item.screenPos.x - item.baseScreenPos.x) * worldFactor);
+      item.targetPos.addScaledVector(this._camUp, (item.screenPos.y - item.baseScreenPos.y) * worldFactor);
+    }
   }
 
   update(dt, elapsed, camera, mode, focusedId, scatterFactor, introProgress, hoveredId = null) {
@@ -350,16 +455,33 @@ export class PhotoWall {
     const cosS = Math.cos(spinScatter);
     const sinS = Math.sin(spinScatter);
 
+    camera.updateMatrixWorld();
     camera.getWorldDirection(this._camDir);
     const fovRad = (camera.fov * Math.PI) / 180;
     const tanHalfFov = Math.tan(fovRad * 0.5);
     let maxOpacity = 0;
     this._sortList.length = 0;
+    const galleryScale = (0.05 + 1.15 * scatterReveal) * introReveal
+      * Math.min(1, 0.80 + camera.aspect * 0.20)
+      * clamp(Math.sqrt(14 / this.items.length), 0.76, 1);
+
+    for (const item of this.items) {
+      const tx = item.treeBase.x * cosT - item.treeBase.z * sinT;
+      const tz = item.treeBase.x * sinT + item.treeBase.z * cosT;
+      const floatPhase = elapsed * 0.65 + item.phase;
+      const sx = item.scatterBase.x * cosS - item.scatterBase.z * sinS + Math.cos(floatPhase * 0.73) * 0.18;
+      const sz = item.scatterBase.x * sinS + item.scatterBase.z * cosS;
+      const sy = item.scatterBase.y + Math.sin(floatPhase) * 0.20;
+      item.targetPos.set(tx + (sx - tx) * morph, item.treeBase.y + (sy - item.treeBase.y) * morph, tz + (sz - tz) * morph);
+    }
+    if (scatterReveal > 0.01) this._spaceCards(camera, morph, galleryScale, tanHalfFov);
 
     for (const item of this.items) {
       const isFocused = mode === 'FOCUS' && item.id === focusedId;
-      let targetScale = 1.0;
-      let targetOpacity = 0.0;
+      const isHovered = mode === 'SCATTER' && item.id === hoveredId;
+      const targetScale = isFocused ? 1 : galleryScale;
+      const targetOpacity = isFocused ? 1 : (mode === 'FOCUS' ? 0.16 : 1) * scatterReveal * introReveal;
+      const targetPos = this._targetPos.copy(item.targetPos);
 
       if (isFocused) {
         // 聚焦照片尺寸调整为原来的 80%（约占屏幕 51% 高度 / 59% 宽度）
@@ -367,41 +489,28 @@ export class PhotoWall {
         const fitH = (item.cardH * 0.5) / (0.51 * tanHalfFov);
         const focusDist = clamp(Math.max(fitW, fitH), 1.65, 5.8);
 
-        this._targetPos.copy(camera.position).addScaledVector(this._camDir, focusDist);
-        this._lookDummy.position.copy(this._targetPos);
-        this._lookDummy.lookAt(camera.position);
-        this._lookDummy.rotateZ(item.focusTilt);
-        this._targetQuat.copy(this._lookDummy.quaternion);
-        targetScale = 1.0;
-        targetOpacity = 1.0;
-      } else {
-        const tx = item.treeBase.x * cosT - item.treeBase.z * sinT;
-        const tz = item.treeBase.x * sinT + item.treeBase.z * cosT;
-        const ty = item.treeBase.y + Math.sin(elapsed * 1.1 + item.phase) * 0.06;
-
-        const sx = item.scatterBase.x * cosS - item.scatterBase.z * sinS;
-        const sz = item.scatterBase.x * sinS + item.scatterBase.z * cosS;
-        const sy = item.scatterBase.y + Math.sin(elapsed * 0.8 + item.phase) * 0.16;
-
-        this._targetPos.set(
-          tx + (sx - tx) * morph,
-          ty + (sy - ty) * morph,
-          tz + (sz - tz) * morph
-        );
-
-        this._lookDummy.position.copy(this._targetPos);
-        this._lookDummy.lookAt(camera.position);
-        this._targetQuat.copy(this._lookDummy.quaternion);
-
-        // 圣诞树形态下完全隐藏照片，星云散开态以精巧尺寸悬浮；被准星锁定则微放大提示
-        const isHovered = mode === 'SCATTER' && item.id === hoveredId;
-        targetScale = (0.05 + 1.15 * scatterReveal) * introReveal * (isHovered ? 1.16 : 1.0);
-        targetOpacity = (mode === 'FOCUS' ? 0.24 : (isHovered ? 1.0 : 0.92)) * scatterReveal * introReveal;
+        targetPos.copy(camera.position).addScaledVector(this._camDir, focusDist);
+        if (!item.isFocused) {
+          item.flipTime = 0;
+          item.flipStart = item.coin.rotation.y % TURN;
+        }
+      }
+      item.isFocused = isFocused;
+      if (item.flipTime < FLIP_SECONDS) {
+        item.flipTime = Math.min(FLIP_SECONDS, item.flipTime + dt);
+        const t = item.flipTime / FLIP_SECONDS;
+        const end = (2 + Math.ceil(item.flipStart / TURN)) * TURN;
+        item.coin.rotation.y = THREE.MathUtils.lerp(item.flipStart, end, smoothstep(0, 1, t));
+        item.coin.rotation.z = 0.12 * Math.sin(Math.PI * t);
       }
 
-      const posSpeed = 1 - Math.exp(-dt * (isFocused ? 9.5 : 5.5));
-      item.cardGroup.position.lerp(this._targetPos, posSpeed);
-      item.cardGroup.quaternion.slerp(this._targetQuat, posSpeed);
+      this._lookDummy.position.copy(targetPos);
+      this._lookDummy.lookAt(camera.position);
+      if (!isFocused) this._lookDummy.rotateZ(0.037 * Math.sin(elapsed * 0.65 + item.phase));
+
+      const posSpeed = 1 - Math.exp(-dt * (isFocused ? 6.2 : 5.5));
+      item.cardGroup.position.lerp(targetPos, posSpeed);
+      item.cardGroup.quaternion.slerp(this._lookDummy.quaternion, posSpeed);
 
       const curScale = item.cardGroup.scale.x;
       const nextScale = curScale + (targetScale - curScale) * posSpeed;
@@ -416,20 +525,24 @@ export class PhotoWall {
       item.cardGroup.visible = visibleCard;
       if (visibleCard) {
         item.photoMat.opacity = item.currentOpacity;
-        item.frameMat.opacity = item.currentOpacity * 0.96;
-        item.sortDistSq = isFocused ? -1 : camera.position.distanceToSquared(item.cardGroup.position);
+        item.metal.opacity = item.currentOpacity;
+        item.frameMat.opacity += (item.currentOpacity * (isHovered ? 1 : 0.88) - item.frameMat.opacity) * (1 - Math.exp(-dt * 12));
+        item.sortDepth = isFocused ? -1 : -this._projVec.copy(item.cardGroup.position).applyMatrix4(camera.matrixWorldInverse).z;
         this._sortList.push(item);
         maxOpacity = Math.max(maxOpacity, item.currentOpacity);
       }
     }
 
-    // 严格由远到近排序渲染，彻底消除前后照片重叠穿插与方形透明边界遮挡
+    // 按相机深度由远到近叠放，聚焦照片始终在最上层。
     if (this._sortList.length > 0) {
-      this._sortList.sort((a, b) => b.sortDistSq - a.sortDistSq);
+      this._sortList.sort((a, b) => b.sortDepth - a.sortDepth);
       for (let i = 0; i < this._sortList.length; i++) {
         const it = this._sortList[i];
-        it.frameMesh.renderOrder = i * 2;
-        it.photoMesh.renderOrder = i * 2 + 1;
+        const order = i * 4;
+        it.rim.renderOrder = order;
+        it.frameMesh.renderOrder = order + 1;
+        it.back.renderOrder = order + 2;
+        it.photoMesh.renderOrder = order + 3;
       }
     }
 
@@ -440,7 +553,9 @@ export class PhotoWall {
   dispose() {
     this.clear();
     this.sharedPhotoGeom.dispose();
+    this.sharedBackGeom.dispose();
     this.sharedFrameGeom.dispose();
     this.sharedFrameTex.dispose();
+    this.sharedRimGeom.dispose();
   }
 }

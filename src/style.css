@@ -137,9 +137,39 @@ body.toolbar-hidden .toolbar {
   transform: translateY(-12px);
 }
 
-body.toolbar-hidden .hint {
-  opacity: 0;
-  pointer-events: none;
+@media (min-width: 821px) {
+  .greeting {
+    left: 3vw;
+    right: 55vw;
+    top: 20vh;
+    width: max-content;
+    max-width: 42vw;
+    margin-inline: auto;
+    text-shadow: 0 1px 2px #000, 0 0 4px var(--accent), 0 0 12px var(--accent-soft);
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+    width: max-content;
+  }
+
+  .status {
+    width: 0;
+  }
+
+  .hint {
+    animation: welcome-hint 7s ease forwards;
+  }
+
+  body.intro-pending .hint {
+    animation-play-state: paused;
+    visibility: hidden;
+  }
+}
+
+@keyframes welcome-hint {
+  0%, 100% { opacity: 0; }
+  12%, 82% { opacity: 1; }
 }
 
 .divider {
@@ -434,12 +464,13 @@ option {
 }
 
 .status {
-  position: fixed;
-  left: 14px;
-  bottom: max(12px, env(safe-area-inset-bottom));
-  z-index: 3;
-  color: rgba(236, 206, 177, 0.42);
-  font-size: 10px;
+  flex-basis: 100%;
+  padding: 5px 7px 2px;
+  border-top: 1px solid rgba(255, 232, 204, 0.14);
+  color: rgba(251, 232, 214, 0.55);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
   user-select: none;
   pointer-events: none;
 }
@@ -537,6 +568,10 @@ select:focus-visible,
     display: none;
   }
 
+  body.toolbar-hidden .hint {
+    opacity: 0;
+  }
+
   body.toolbar-hidden .toolbar {
     transform: translateY(18px);
   }
@@ -608,7 +643,6 @@ select:focus-visible,
   }
 }
 
-.greeting,
 .toolbar,
 .toolbar-restore,
 .hint,
@@ -616,6 +650,18 @@ select:focus-visible,
 .brand-mark {
   transition: opacity 0.85s ease, transform 0.85s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.25s ease, background 0.25s ease, color 0.45s ease, text-shadow 0.45s ease;
+}
+
+.greeting {
+  transition: opacity 0.38s ease, visibility 0s, transform 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease, background 0.25s ease, color 0.45s ease, text-shadow 0.45s ease;
+}
+
+.greeting.greeting-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s, 0.38s;
 }
 
 .photo-badge {
@@ -838,6 +884,15 @@ a.tool-btn {
 }
 
 /* 开场结束后的冬日祝福语浮层（打字完停留约 3 秒后淡出，点击可编辑） */
+.blessing-finale {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+}
+
 .intro-poetry {
   position: fixed;
   inset: 0;
@@ -927,6 +982,20 @@ a.tool-btn {
   50% { opacity: 0; }
 }
 
+#blessing-modal .photo-modal-card {
+  overflow-y: auto;
+}
+
+.blessing-firework-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 10px;
+}
+
+.blessing-firework-fields input {
+  min-width: 0;
+}
+
 .blessing-field {
   display: flex;
   flex-direction: column;
@@ -1000,6 +1069,11 @@ body.intro-pending .hint {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .greeting,
+  .greeting.greeting-hidden {
+    transition: none;
+  }
+
   .toolbar,
   .toolbar-restore,
   .cam-hud {
@@ -1032,7 +1106,7 @@ body.gesture-active .toolbar-restore {
     0 0 14px rgba(255, 200, 95, 0.45),
     inset 0 0 4px rgba(255, 232, 150, 0.45);
   pointer-events: none;
-  will-change: transform, scale;
+  will-change: translate, scale;
   transition:
     scale 0.14s ease,
     border-color 0.14s ease,

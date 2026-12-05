@@ -54,13 +54,14 @@
 
     <button id="btn-reset" class="tool-btn" title="重置视角 (R)" aria-label="重置相机视角">重置</button>
     <button id="btn-full" class="tool-btn" title="切换全屏 (F)" aria-label="切换全屏">全屏</button>
-    <button id="btn-toolbar-hide" class="tool-btn" title="隐藏控制栏 (H)" aria-label="隐藏控制栏">隐藏</button>
+    <button id="btn-toolbar-hide" class="tool-btn" title="隐藏控制栏 (H)" aria-label="收起设置">收起</button>
+    <div id="status" class="status">正在点亮星河…</div>
   </div>
-  <button id="btn-toolbar-show" class="toolbar-restore hidden" type="button" title="显示控制栏 (H)" aria-label="显示控制栏">
+  <button id="btn-toolbar-show" class="toolbar-restore hidden" type="button" title="展开设置 (H)" aria-label="展开设置">
     <svg class="toolbar-restore-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
     </svg>
-    <span class="toolbar-restore-label">显示</span>
+    <span class="toolbar-restore-label">设置</span>
   </button>
 
   <div id="intro-poetry" class="intro-poetry hidden" aria-hidden="true">
@@ -113,7 +114,7 @@
       </div>
       <p id="photo-modal-status" class="photo-modal-tip hidden" role="status"></p>
       <div id="photo-grid" class="photo-grid"></div>
-      <p class="photo-modal-tip">圣诞树形态保持纯净不显示照片 · 张掌或切换「星云散开」后照片浮现，点击或捏合可放大观赏</p>
+      <p class="photo-modal-tip">张掌或切换「星云散开」查看照片。捏住可放大，松手放回。也可以点击照片打开，再点击画布返回。</p>
     </div>
   </div>
 
@@ -142,6 +143,16 @@
         <span>祝福正文（每行一句）</span>
         <textarea id="input-blessing-body" class="blessing-textarea" rows="6" placeholder="每行输入一句祝福语…"></textarea>
       </label>
+      <div class="blessing-firework-fields">
+        <label class="blessing-field">
+          <span>祝福者名字（选填）</span>
+          <input id="input-blessing-sender" class="blessing-input" type="text" maxlength="16" placeholder="例如 小雪" />
+        </label>
+        <label class="blessing-field">
+          <span>烟花文字</span>
+          <input id="input-blessing-firework" class="blessing-input" type="text" maxlength="24" placeholder="圣诞快乐" />
+        </label>
+      </div>
       <div class="photo-modal-actions">
         <button id="btn-blessing-save" class="tool-btn active">保存并预览</button>
         <button id="btn-blessing-reset" class="tool-btn">恢复默认</button>
@@ -151,8 +162,9 @@
   </div>
 
   <div id="hint" class="hint">拖拽旋转 · 滚轮缩放 · 点击撒星光/照片 · G 抓照片 · Space 暂停 · X 星云</div>
-  <div id="status" class="status">正在点亮星河…</div>
   <div class="brand-mark" aria-hidden="true">✧ Galaxy Christmas Tree ✧</div>
+
+  <canvas id="blessing-finale" class="blessing-finale" role="img" hidden></canvas>
 
   <div id="webgl-error" class="error-overlay hidden">
     <strong id="webgl-error-title">无法启动 3D 星河场景</strong>

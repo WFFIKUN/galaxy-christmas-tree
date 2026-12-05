@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { Experience } from '../src/scene/Experience.js';
+import { PhotoWall } from '../src/scene/PhotoWall.js';
+import { HandController } from '../src/interaction/HandController.js';
+
+function gallery() {
+  const wall = new PhotoWall(null);
+  const camera = new THREE.PerspectiveCamera(47, 16 / 9, 0.1, 100);
+  camera.position.set(0, 4.25, 23);
+  camera.lookAt(0, 4.25, 0);
+  camera.updateMatrixWorld();
+  wall.addPhoto({ id: 'left', dataUrl: '' });
+  wall.addPhoto({ id: 'right', dataUrl: '' });
+  return { wall, camera };
+}
+
+const gradient = { addColorStop() {} };
+const ctx = new Proxy({}, {
+  get(target, key) {
+    if (key in target) return target[key];
+    return key.startsWith('create') ? () => gradient : () => {};
+  },
+});
+globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
+globalThis.Image = class {};
+
+test('the medallion back shows the same photo mirrored horizontally', () => {
+  const { wall } = gallery();
+  const { photoMesh, back } = wall.items[0];
+  assert.equal(back.material, photoMesh.material);
+  const frontUv = photoMesh.geometry.getAttribute('uv');
+  const backUv = back.geometry.getAttribute('uv');
+  for (let i = 0; i < frontUv.count; i++) {
+    assert.ok(Math.abs(frontUv.getX(i) + backUv.getX(i) - 1) < 1e-7);
+    assert.equal(frontUv.getY(i), backUv.getY(i));
+  }
+  wall.dispose();
+});
+
+test('pinch selects only the photo highlighted by the reticle', () => {
+  const selected = [];
+  const experience = Object.assign(Object.create(Experience.prototype), {
+    mode: 'SCATTER',
+    hoveredPhotoId: 'left',
+    _reticleVisible: true,
+    _handAim: new THREE.Vector2(0.5, 0.5),
+    focusPhoto: (id, fromPinch) => selected.push([id, fromPinch]),
+    photoWall: { hasVisiblePhotos: () => true },
+    resolveHandPhotoAtNDC: () => 'right',
+    triggerSparkAtNDC: () => {},
+  });
+  experience.grabNearestPhoto(0.25, 0, true);
+  experience.hoveredPhotoId = null;
+  experience.grabNearestPhoto(0.25, 0, true);
+  experience.hoveredPhotoId = 'right';
+  experience._reticleVisible = false;
+  experience.grabNearestPhoto(0.25, 0, true);
+  assert.deepEqual(selected, [['left', true]]);
+});
+
+test('gesture aim accepts the nearby rim but never pulls in a distant photo', () => {
+  const { wall, camera } = gallery();
+  wall.anyOpacityVisible = true;
+  wall.items.forEach((item, index) => {
+    item.cardGroup.position.set(index ? 2 : -2, 4.25, 0);
+    item.cardGroup.scale.setScalar(1);
+    item.cardGroup.visible = true;
+    item.currentOpacity = 1;
+  });
+  const experience = Object.assign(Object.create(Experience.prototype), {
+    photoWall: wall, camera, canvas: { clientHeight: 720 },
+  });
+  assert.equal(experience.resolvePhotoAtNDC(0.15, 0, 4), null);
+  assert.equal(experience.resolveHandPhotoAtNDC(0.15, 0), 'right');
+  assert.equal(experience.resolveHandPhotoAtNDC(0.20, 0), null);
+  wall.items[1].cardGroup.visible = false;
+  assert.equal(experience.resolveHandPhotoAtNDC(0.15, 0), null);
+  wall.dispose();
+});
+
+test('the reticle ignores fine jitter, interpolates between hand samples and hit-tests its own position', () => {
+  let displayed;
+  let hitX;
+  const experience = Object.assign(Object.create(Experience.prototype), {
+    mode: 'SCATTER',
+    canvas: { clientWidth: 1280, clientHeight: 720 },
+    photoWall: { shouldRender: () => true },
+    _handAim: new THREE.Vector2(),
+    _reticleVisible: false,
+    resolveHandPhotoAtNDC: (x) => { hitX = x; return null; },
+    onReticleUpdate: (reticle) => { displayed = reticle; },
+  });
+  const hand = { detected: true, pointerX: 0.25, pointerY: 0.5, x: 0, y: 0, zoomFactor: null };
+  const frame = () => experience.applyHandInput(hand, 1 / 60);
+  frame();
+  assert.equal(displayed.x, 0.25);
+  hand.pointerX += 0.001;
+  frame();
+  assert.equal(displayed.x, 0.25);
+  hand.pointerX = 0.75;
+  frame();
+  const firstStep = displayed.x;
+  assert.ok(firstStep > 0.25 && firstStep < 0.75);
+  frame();
+  assert.ok(displayed.x > firstStep && displayed.x < 0.75);
+  assert.equal(hitX, displayed.x * 2 - 1);
+  hand.aimFrozen = true;
+  const frozenX = displayed.x;
+  frame();
+  assert.equal(displayed.x, frozenX);
+});
+
+test('a quick release lets the flip finish, and a long hold releases immediately', () => {
+  let exited = 0;
+  let flipRemaining = 0.75;
+  const experience = Object.assign(Object.create(Experience.prototype), {
+    mode: 'FOCUS',
+    focusedPhotoId: 'left',
+    photoFocusFromPinch: true,
+    photoReleaseAt: Infinity,
+    elapsed: 3,
+    photoWall: { focusFlipRemaining: () => flipRemaining },
+    exitFocus: () => exited++,
+  });
+  experience.releasePinchedPhoto();
+  assert.equal(exited, 0);
+  assert.ok(experience.photoReleaseAt > 3.75);
+  experience.photoFocusFromPinch = true;
+  flipRemaining = 0;
+  experience.releasePinchedPhoto();
+  assert.equal(exited, 1);
+});
+test('the visible foreground circle owns overlaps and empty space does not snap to one', () => {
+  const { wall, camera } = gallery();
+  for (let i = 0; i < wall.items.length; i++) {
+    const item = wall.items[i];
+    item.cardGroup.position.set(0, 4.25, i * 2);
+    item.cardGroup.scale.setScalar(1);
+    item.cardGroup.visible = true;
+    item.currentOpacity = 1;
+  }
+  wall.anyOpacityVisible = true;
+  assert.equal(wall.pickAtScreenPoint(camera, 0, 0, 720, 5), 'right');
+  assert.equal(wall.pickAtScreenPoint(camera, 0.09, 0, 720, 5), null);
+  wall.items[1].cardGroup.visible = false;
+  assert.equal(wall.pickAtScreenPoint(camera, 0, 0, 720), 'left');
+  wall.dispose();
+});
+
+test('the selected medallion completes two turns and settles face-forward', () => {
+  const { wall, camera } = gallery();
+  const angles = [];
+  for (let i = 0; i < 90; i++) {
+    wall.update(1 / 60, 4 + i / 60, camera, 'FOCUS', 'left', 1, 1);
+    angles.push(wall.items[0].coin.rotation.y);
+  }
+  assert.ok(angles.some((angle) => Math.cos(angle) < -0.99));
+  assert.ok(Math.max(...angles) >= 3.9 * Math.PI);
+  assert.ok(Math.abs(Math.cos(angles.at(-1)) - 1) < 1e-8);
+  assert.equal(wall.items[1].coin.rotation.y, 0);
+  wall.dispose();
+});
+
+test('a circular edge has a small tolerance but two nearby edges never snap', () => {
+  const { wall, camera } = gallery();
+  wall.anyOpacityVisible = true;
+  wall.items.forEach((item, index) => {
+    item.cardGroup.position.set(index ? 0.49 : -0.49, 4.25, 0);
+    item.cardGroup.scale.setScalar(1);
+    item.cardGroup.visible = true;
+    item.currentOpacity = 1;
+  });
+  assert.equal(wall.pickAtScreenPoint(camera, 0, 0, 720, 5), null);
+  wall.items[1].cardGroup.visible = false;
+  assert.equal(wall.pickAtScreenPoint(camera, 0, 0, 720), null);
+  assert.equal(wall.pickAtScreenPoint(camera, 0, 0, 720, 5), 'left');
+  wall.dispose();
+});
+
+test('portrait gallery fits the orbit and separates visible photo centers', () => {
+  const { wall, camera } = gallery();
+  camera.aspect = 390 / 844;
+  camera.updateProjectionMatrix();
+  for (let i = 0; i < 10; i++) wall.addPhoto({ id: 'photo-' + i, dataUrl: '' });
+  for (let i = 0; i < 80; i++) wall.update(1 / 60, 5 + i / 60, camera, 'SCATTER', null, 1, 1);
+  for (const item of wall.items) {
+    const point = item.cardGroup.position.clone().project(camera);
+    assert.ok(Math.abs(point.x) < 1 && Math.abs(point.y) < 1);
+    assert.equal(wall.pickAtScreenPoint(camera, point.x, point.y, 844, 5), item.id);
+  }
+  wall.dispose();
+});
+
+test('pinch closures freeze the aim before contact and fire once until the fingers reopen', () => {
+  globalThis.window = { matchMedia: () => ({ matches: false }), innerWidth: 1280, innerHeight: 720 };
+  const grabbed = [];
+  let released = 0;
+  const hand = new HandController({
+    hasPhotos: () => true,
+    onPinchGrab: (x) => grabbed.push(x),
+    onPinchRelease: () => released++,
+  });
+  const landmarks = (x, ratio) => {
+    const result = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.57 }));
+    result[0].y = 0.65;
+    result[9].y = 0.5;
+    result[4].x = x - ratio * 0.075;
+    result[8].x = x + ratio * 0.075;
+    return result;
+  };
+  hand._processLandmarks(landmarks(0.70, 0.65), 100);
+  hand._processLandmarks(landmarks(0.30, 0.40), 150);
+  hand._processLandmarks(landmarks(0.30, 0.20), 200);
+  hand._processLandmarks(landmarks(0.29, 0.47), 300);
+  hand._processLandmarks(landmarks(0.29, 0.24), 400);
+  assert.equal(grabbed.length, 1);
+  assert.ok(grabbed[0] < -0.3);
+  hand._processLandmarks(landmarks(0.29, 0.65), 500);
+  hand._processLandmarks(landmarks(0.29, 0.65), 700);
+  assert.equal(released, 1);
+  hand._processLandmarks(landmarks(0.29, 0.24), 800);
+  assert.equal(grabbed.length, 2);
+});

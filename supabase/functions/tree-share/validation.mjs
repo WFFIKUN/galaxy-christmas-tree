@@ -95,6 +95,12 @@ export function sanitizeManifest(value, shareId) {
       .slice(0, 12)
       .map((line) => text(line, 80)),
   };
+  for (const [key, max] of [['sender', 16], ['fireworkText', 24]]) {
+    const value = rawBlessing[key];
+    if (typeof value !== 'string') continue;
+    const line = Array.from(value.trim().replace(/\s+/g, ' ')).slice(0, max).join('');
+    if (line) blessing[key] = line;
+  }
   const themeId = ALLOWED_THEMES.has(value.themeId) ? value.themeId : 'pinkGold';
 
   return {
