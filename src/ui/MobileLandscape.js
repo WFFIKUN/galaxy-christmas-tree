@@ -11,12 +11,13 @@ export function setupMobileLandscape(button, toolbarButton, mobile, hideToolbar 
   const classes = document.body.classList;
   const sync = () => {
     const rotated = enabled && portrait.matches;
+    const isIntroPrompt = entryPosition === 'intro';
     const rotationChanged = classes.contains(ROTATED_CLASS) !== rotated;
     classes.toggle(ROTATED_CLASS, rotated);
     classes.toggle('mobile-playback', playing);
     classes.toggle('playback-controls-hidden', controlsHidden);
-    button.hidden = !playing || controlsHidden || (!enabled && (!entryPosition || !portrait.matches));
-    button.classList.toggle('landscape-toggle-intro', entryPosition === 'intro');
+    button.hidden = !playing || (controlsHidden && !isIntroPrompt) || (!enabled && (!entryPosition || !portrait.matches));
+    button.classList.toggle('landscape-toggle-intro', isIntroPrompt);
     toolbarButton.hidden = !enabled && !portrait.matches;
     button.textContent = toolbarButton.textContent = enabled ? '退出横屏' : '横屏';
     if (rotationChanged) window.dispatchEvent(new Event('resize'));
