@@ -642,7 +642,6 @@ select:focus-visible,
   }
 
   .divider,
-  #btn-full,
   .quality-wrap,
   .status,
   .brand-mark,
@@ -664,7 +663,7 @@ select:focus-visible,
     min-height: 30px;
     height: 30px;
     font-size: 12px;
-    padding: 0 8px;
+    padding: 0 6.5px;
   }
 
   .toolbar .icon-btn {
@@ -706,6 +705,24 @@ select:focus-visible,
   .gesture-legend > :not(.gesture-fireworks) {
     display: none;
   }
+}
+
+.hint.is-toast {
+  opacity: 1 !important;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  text-align: center;
+  width: max-content;
+  max-width: min(340px, calc(90 * var(--view-w)));
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 232, 204, 0.24);
+  background: rgba(14, 10, 20, 0.86);
+  color: #fff6e8;
+  font-size: 12px;
+  line-height: 1.45;
+  z-index: 6;
 }
 
 .toolbar,

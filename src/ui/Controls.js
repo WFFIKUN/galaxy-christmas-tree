@@ -3,6 +3,12 @@ import { normalizeImageFile } from '../storage/PhotoStore.js';
 import { MAX_SHARE_PHOTOS, treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
 import { BlessingFinale } from './BlessingFinale.js';
+import {
+  getFullscreenElement,
+  isFullscreenSupported,
+  enterFullscreen,
+  exitFullscreen,
+} from './MobileLandscape.js';
 
 const GREETING_STORAGE_KEY = 'galaxy_tree_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_tree_blessing';
@@ -106,6 +112,7 @@ export class Controls {
     this.applyThemeUI(this.experience.themeId);
     this.syncRotateUI();
     this.syncModeUI();
+    this.syncFullscreenUI();
     if (sharedTree) {
       document.body.classList.add('shared-mode');
       this.experience.setTheme(sharedTree.themeId);
@@ -407,9 +414,11 @@ export class Controls {
   }
 
   _initHintText() {
-    const update = () => {
+    this._hintTipTimer = 0;
+    this._updateHintText = () => {
       this.viewportW = this.experience.canvas.clientWidth || window.innerWidth;
       this.viewportH = this.experience.canvas.clientHeight || window.innerHeight;
+      if (!this.hintEl || this.hintEl.classList.contains('is-toast')) return;
       const compact = this.experience.mobile || this.viewportW <= 820;
       if (compact) {
         this.hintEl.textContent = this.shared
@@ -420,8 +429,25 @@ export class Controls {
           '拖拽旋转 · 滚轮缩放 · 点击撒星光/照片 · G 抓照片 · Space 暂停 · X 星云';
       }
     };
-    update();
-    window.addEventListener('resize', update);
+    this._updateHintText();
+    window.addEventListener('resize', this._updateHintText);
+  }
+
+  _showFullscreenFallbackTip() {
+    if (!this.hintEl) return;
+    const ua = navigator?.userAgent || '';
+    const message = /MicroMessenger/i.test(ua)
+      ? '微信内不支持网页全屏，请点右上角「···」用浏览器打开'
+      : /iPhone|iPod/i.test(ua)
+        ? 'iPhone 浏览器不支持按钮全屏，可「添加到主屏幕」或隐藏工具栏'
+        : '当前浏览器不支持网页全屏';
+    clearTimeout(this._hintTipTimer);
+    this.hintEl.textContent = message;
+    this.hintEl.classList.add('is-toast');
+    this._hintTipTimer = setTimeout(() => {
+      this.hintEl.classList.remove('is-toast');
+      this._updateHintText?.();
+    }, 4500);
   }
 
   applyThemeUI(themeId) {
@@ -713,12 +739,26 @@ export class Controls {
     }
   }
 
+  syncFullscreenUI() {
+    if (!this.btnFull) return;
+    const active = Boolean(getFullscreenElement());
+    this.btnFull.classList.toggle('active', active);
+    this.btnFull.textContent = active ? '退出全屏' : '全屏';
+    this.btnFull.setAttribute('aria-label', active ? '退出全屏' : '切换全屏');
+  }
+
   _toggleFullscreen() {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+    if (getFullscreenElement()) {
+      exitFullscreen();
+      return;
     }
+    if (!isFullscreenSupported()) {
+      this._showFullscreenFallbackTip();
+      return;
+    }
+    enterFullscreen().then((ok) => {
+      if (!ok) this._showFullscreenFallbackTip();
+    });
   }
 
   setToolbarHidden(hidden) {
@@ -872,6 +912,8 @@ export class Controls {
     });
 
     this.btnFull.addEventListener('click', () => this._toggleFullscreen());
+    document.addEventListener('fullscreenchange', () => this.syncFullscreenUI());
+    document.addEventListener('webkitfullscreenchange', () => this.syncFullscreenUI());
     this.btnToolbarHide?.addEventListener('click', () => this.setToolbarHidden(true));
     this.btnToolbarShow?.addEventListener('click', () => this.setToolbarHidden(false));
 

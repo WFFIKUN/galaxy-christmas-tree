@@ -98,6 +98,53 @@ test('a show finished in portrait moves the entry to settings even before the pr
   assert.equal(button.hidden, true);
 });
 
+test('toggling landscape requests fullscreen and orientation lock when supported, and falls back cleanly otherwise', async (t) => {
+  const { button, toolbarButton, classes } = mockPage(t);
+  let lockedTo = null;
+  let unlocked = 0;
+  let entered = 0;
+  let exited = 0;
+  const docElement = {
+    async requestFullscreen() {
+      entered++;
+      globalThis.document.fullscreenElement = docElement;
+    },
+  };
+  globalThis.document.documentElement = docElement;
+  globalThis.document.fullscreenEnabled = true;
+  globalThis.document.exitFullscreen = async () => {
+    exited++;
+    globalThis.document.fullscreenElement = null;
+  };
+  globalThis.screen = {
+    orientation: {
+      async lock(mode) { lockedTo = mode; },
+      unlock() { unlocked++; },
+    },
+  };
+  t.after(() => { delete globalThis.screen; });
+
+  setupMobileLandscape(button, toolbarButton, true);
+  button.dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(classes.has('landscape-rotated'));
+  assert.equal(entered, 1);
+  assert.equal(lockedTo, 'landscape');
+
+  button.dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.equal(classes.has('landscape-rotated'), false);
+  assert.equal(exited, 1);
+  assert.equal(unlocked, 1);
+
+  delete docElement.requestFullscreen;
+  button.dispatchEvent(new Event('click'));
+  await Promise.resolve();
+  assert.ok(classes.has('landscape-rotated'));
+  assert.equal(entered, 1);
+});
+
 function makeButton() {
   const buttonClasses = new Set();
   return Object.assign(new EventTarget(), {

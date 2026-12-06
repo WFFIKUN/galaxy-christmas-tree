@@ -1,5 +1,43 @@
 const ROTATED_CLASS = 'landscape-rotated';
 
+export function getFullscreenElement() {
+  const doc = globalThis.document;
+  return doc?.fullscreenElement || doc?.webkitFullscreenElement || null;
+}
+
+export function isFullscreenSupported() {
+  const doc = globalThis.document;
+  const el = doc?.documentElement;
+  if (!el) return false;
+  if (doc.fullscreenEnabled === false && doc.webkitFullscreenEnabled !== true) return false;
+  return typeof el.requestFullscreen === 'function' || typeof el.webkitRequestFullscreen === 'function';
+}
+
+export async function enterFullscreen() {
+  if (getFullscreenElement()) return true;
+  if (!isFullscreenSupported()) return false;
+  const el = globalThis.document.documentElement;
+  try {
+    await (typeof el.requestFullscreen === 'function' ? el.requestFullscreen() : el.webkitRequestFullscreen());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function exitFullscreen() {
+  if (!getFullscreenElement()) return true;
+  const doc = globalThis.document;
+  try {
+    const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+    if (typeof exit !== 'function') return false;
+    await exit.call(doc);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function setupMobileLandscape(button, toolbarButton, mobile, hideToolbar = () => {}) {
   if (!mobile) return;
   const portrait = window.matchMedia('(orientation: portrait)');
@@ -7,6 +45,7 @@ export function setupMobileLandscape(button, toolbarButton, mobile, hideToolbar 
   let entryPosition = portrait.matches ? 'intro' : null;
   let playing = false;
   let controlsHidden = false;
+  let fullscreenOwned = false;
   let timer;
   const classes = document.body.classList;
   const sync = () => {
@@ -48,7 +87,31 @@ export function setupMobileLandscape(button, toolbarButton, mobile, hideToolbar 
     enabled = !enabled;
     sync();
     hideToolbar();
+    if (enabled) {
+      enterFullscreen().then((entered) => {
+        if (!entered || !enabled) return;
+        fullscreenOwned = true;
+        try {
+          globalThis.screen?.orientation?.lock?.('landscape')?.catch?.(() => {});
+        } catch {}
+      });
+    } else {
+      try {
+        globalThis.screen?.orientation?.unlock?.();
+      } catch {}
+      if (fullscreenOwned || getFullscreenElement()) {
+        fullscreenOwned = false;
+        exitFullscreen();
+      }
+    }
   };
+  const onFullscreenChange = () => {
+    if (!getFullscreenElement()) fullscreenOwned = false;
+  };
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+  }
   button.addEventListener('click', toggle);
   toolbarButton.addEventListener('click', toggle);
   portrait.addEventListener('change', sync);
