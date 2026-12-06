@@ -63,7 +63,16 @@ body.landscape-rotated {
   cursor: pointer;
 }
 
-body:not(.intro-pending) .landscape-toggle {
+.landscape-toggle-intro {
+  top: auto;
+  right: auto;
+  bottom: calc(22% + var(--view-safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  opacity: 0.65;
+}
+
+body:not(.intro-pending) .landscape-toggle:not(.landscape-toggle-intro) {
   right: calc(64px + var(--view-safe-right));
 }
 

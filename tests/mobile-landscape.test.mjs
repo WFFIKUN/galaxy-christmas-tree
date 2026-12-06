@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canvasPoint, setupMobileLandscape } from '../src/ui/MobileLandscape.js';
 
-test('the entry prompt expires after three seconds and only appears on a portrait phone', (t) => {
+test('the landscape entry moves to the corner after four seconds and stays usable', (t) => {
   const { button, portrait } = mockPage(t);
   setupMobileLandscape(button, false);
   assert.equal(button.hidden, true);
@@ -12,10 +12,14 @@ test('the entry prompt expires after three seconds and only appears on a portrai
   portrait.matches = true;
   setupMobileLandscape(button, true);
   assert.equal(button.hidden, false);
-  t.mock.timers.tick(2999);
-  assert.equal(button.hidden, false);
+  assert.ok(button.classList.contains('landscape-toggle-intro'));
+  t.mock.timers.tick(3999);
+  assert.ok(button.classList.contains('landscape-toggle-intro'));
   t.mock.timers.tick(1);
-  assert.equal(button.hidden, true);
+  assert.equal(button.hidden, false);
+  assert.equal(button.classList.contains('landscape-toggle-intro'), false);
+  button.dispatchEvent(new Event('click'));
+  assert.equal(button.textContent, '退出横屏');
 });
 
 test('entering and leaving landscape preserve the active view and map touches to the rotated canvas', (t) => {
@@ -25,8 +29,9 @@ test('entering and leaving landscape preserve the active view and map touches to
   button.dispatchEvent(new Event('click'));
   assert.ok(classes.has('landscape-rotated'));
   assert.equal(button.textContent, '退出横屏');
-  t.mock.timers.tick(3000);
+  t.mock.timers.tick(4000);
   assert.equal(button.hidden, false);
+  assert.equal(button.classList.contains('landscape-toggle-intro'), false);
   assert.deepEqual(canvasPoint(canvas, 310, 125), [125, 80]);
 
   portrait.matches = false;
@@ -45,7 +50,18 @@ test('entering and leaving landscape preserve the active view and map touches to
 function mockPage(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const portrait = Object.assign(new EventTarget(), { matches: true });
-  const button = Object.assign(new EventTarget(), { hidden: true, textContent: '横屏' });
+  const buttonClasses = new Set();
+  const button = Object.assign(new EventTarget(), {
+    hidden: true,
+    textContent: '横屏',
+    classList: {
+      contains: name => buttonClasses.has(name),
+      toggle(name, value) {
+        if (value) buttonClasses.add(name);
+        else buttonClasses.delete(name);
+      },
+    },
+  });
   const classes = new Set();
   globalThis.window = Object.assign(new EventTarget(), { matchMedia: () => portrait, setTimeout, clearTimeout });
   globalThis.document = {

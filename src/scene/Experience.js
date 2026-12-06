@@ -207,8 +207,14 @@ export class Experience {
     this.sparkBurst = new SparkBurst();
     this.shootingStars = [1.5, 4, 6.5].map((delay) => new ShootingStar(delay));
     this.photoWall = new PhotoWall(this.renderer);
-    this.photoFireworks = new PhotoFireworks((playing, failed) => {
-      if (!playing && this.fireworkCountdown) this.cancelCountdown();
+    this.photoFireworks = new PhotoFireworks((playing, failed, completion) => {
+      if (completion) {
+        // 照片烟花期间树体已隐藏，结束时直接展示散开的粒子。
+        if (completion.hadPhotos) this.scatterFactor = 1;
+        this.setMode('SCATTER');
+      } else if (!playing && this.fireworkCountdown) {
+        this.cancelCountdown();
+      }
       this.onPhotoFireworksChange(playing, failed);
     }, undefined, this.playFireworksWithoutPhotos);
 
@@ -989,6 +995,8 @@ export class Experience {
       this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * 3.4));
       const treeReady = this.introCompleted && this.scatterFactor < 0.03;
       this._advanceCountdown(dt, treeReady);
+      const showReady = treeReady && !this.fireworkCountdown;
+      this.photoFireworks.update(dt, showReady, this.renderW, this.renderH, this.targetTheme.accent);
 
       this._lerpTheme(dt);
       this._updateCamera();
@@ -1010,9 +1018,6 @@ export class Experience {
         this.introProgress,
         this.hoveredPhotoId
       );
-      const showReady = treeReady && !this.fireworkCountdown;
-      this.photoFireworks.update(dt, showReady, this.renderW, this.renderH, this.targetTheme.accent);
-
       this._renderFrame();
 
       // 每 500ms 刷新一次 FPS

@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { Experience } from '../src/scene/Experience.js';
 import { PhotoWall } from '../src/scene/PhotoWall.js';
+import { sampleFireworkImage } from '../src/scene/PhotoFireworks.js';
 import { HandController } from '../src/interaction/HandController.js';
 import { TreeParticles } from '../src/scene/TreeParticles.js';
 import { THEMES } from '../src/config/themes.js';
@@ -27,6 +28,57 @@ const ctx = new Proxy({}, {
 });
 globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
 globalThis.Image = class {};
+
+test('a completed fireworks show scatters the scene while a cancelled or failed show keeps its mode', async (t) => {
+  let finishPlain;
+  const events = [];
+  const experience = Object.assign(Object.create(Experience.prototype), {
+    mode: 'TREE',
+    scatterFactor: 0,
+    targetTheme: THEMES.pinkGold,
+    onPhotoFireworksChange(playing, failed) { events.push([playing, failed]); },
+    playFireworksWithoutPhotos(complete) { finishPlain = complete; },
+    onFocusChange() {}, onReticleUpdate() {}, _emitStatus() {},
+  });
+  experience._initScene();
+  const show = experience.photoFireworks;
+  t.after(() => {
+    for (const resource of [
+      show, experience.photoWall, experience.treeParticles, experience.ribbonMesh,
+      experience.sparkBurst, ...experience.shootingStars,
+    ]) resource.dispose();
+  });
+
+  show.start([]);
+  show.update(0.1, true, 390, 844);
+  finishPlain();
+  assert.equal(experience.mode, 'SCATTER');
+
+  experience.setMode('TREE');
+  show.start([]);
+  show.update(0.1, true, 390, 844);
+  show.stop();
+  finishPlain();
+  assert.equal(experience.mode, 'TREE');
+
+  show.decode = async (photo) => {
+    if (photo === 'bad') throw new Error('Unreadable photo');
+    return sampleFireworkImage(new Uint8ClampedArray([180, 120, 90, 255]), 1, 1);
+  };
+  show.start(['valid', 'bad']);
+  await new Promise(resolve => setImmediate(resolve));
+  show.update(5, true, 390, 844);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(experience.mode, 'SCATTER');
+  assert.equal(experience.scatterFactor, 1);
+  assert.deepEqual(events.at(-1), [false, false]);
+
+  experience.setMode('TREE');
+  show.start(['bad']);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(experience.mode, 'TREE');
+  assert.deepEqual(events.at(-1), [false, true]);
+});
 
 test('the star masks photos behind its body and keeps photos in front selectable', () => {
   const { wall, camera } = gallery();

@@ -385,13 +385,14 @@ export class PhotoFireworks {
     return true;
   }
 
-  stop(failed = false) {
+  stop(outcome = 'stopped') {
     if (!this.run) return;
     const { slots } = this.run;
+    const completion = outcome === 'completed' ? { hadPhotos: this.hasPhotos } : undefined;
     this.run = null;
     this.scene.visible = false;
     for (const firework of slots) firework.clear();
-    this.onChange(false, failed);
+    this.onChange(false, outcome === 'failed', completion);
   }
 
   async _loadNext(run) {
@@ -408,7 +409,9 @@ export class PhotoFireworks {
       break;
     }
     run.loading = false;
-    if (this.run === run && !run.pending && !this.scene.visible) this.stop(run.shown === 0);
+    if (this.run === run && !run.pending && !this.scene.visible) {
+      this.stop(run.shown > 0 ? 'completed' : 'failed');
+    }
   }
 
   update(dt, ready, width, height, accent = '#ffcf87') {
@@ -418,7 +421,7 @@ export class PhotoFireworks {
       if (!run.plainStarted) {
         run.plainStarted = true;
         this.playWithoutPhotos(() => {
-          if (this.run === run) this.stop();
+          if (this.run === run) this.stop('completed');
         });
       }
       return;
@@ -447,7 +450,7 @@ export class PhotoFireworks {
     }
     if (!run.loading && !run.pending && (count > 1 || !visible)) {
       if (run.index < run.photos.length) this._loadNext(run);
-      else if (!visible) this.stop(run.shown === 0);
+      else if (!visible) this.stop(run.shown > 0 ? 'completed' : 'failed');
     }
   }
 
