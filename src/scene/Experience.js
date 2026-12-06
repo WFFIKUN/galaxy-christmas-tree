@@ -83,6 +83,7 @@ export class Experience {
     this.onStatus = options.onStatus || (() => {});
     this.onError = options.onError || (() => {});
     this.onSpark = options.onSpark || (() => {});
+    this.onCanvasTap = options.onCanvasTap || (() => {});
     this.onIntroStart = options.onIntroStart || (() => {});
     this.onIntroReveal = options.onIntroReveal || (() => {});
     this.onIntroComplete = options.onIntroComplete || (() => {});
@@ -215,7 +216,7 @@ export class Experience {
       } else if (!playing && this.fireworkCountdown) {
         this.cancelCountdown();
       }
-      this.onPhotoFireworksChange(playing, failed);
+      this.onPhotoFireworksChange(playing, failed, Boolean(completion));
     }, undefined, this.playFireworksWithoutPhotos);
 
     this.scene.add(this.treeParticles.group);
@@ -911,6 +912,7 @@ export class Experience {
     this._onPointerUp = (e) => {
       const meta = this.pointerDownMeta;
       if (this.dragging.size === 1 && meta && !meta.moved && performance.now() - meta.t < 320) {
+        if (e.type === 'pointerup') this.onCanvasTap();
         let handled = false;
         if (
           this.photoWall.shouldRender() &&

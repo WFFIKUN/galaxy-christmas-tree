@@ -72,8 +72,13 @@ body.landscape-rotated {
   opacity: 0.65;
 }
 
-body:not(.intro-pending) .landscape-toggle:not(.landscape-toggle-intro) {
+body:not(.intro-pending) .landscape-toggle:not(.landscape-toggle-intro),
+body.mobile-landscape .landscape-toggle {
   right: calc(64px + var(--view-safe-right));
+}
+
+body.landscape-controls-hidden .toolbar-restore {
+  display: none;
 }
 
 body.landscape-rotated #scene {
@@ -1120,8 +1125,8 @@ a.tool-btn {
 }
 
 body.intro-pending .greeting,
-body.intro-pending .toolbar,
-body.intro-pending .toolbar-restore,
+body.intro-pending:not(.mobile-landscape) .toolbar,
+body.intro-pending:not(.mobile-landscape) .toolbar-restore,
 body.intro-pending .hint,
 body.intro-pending .status,
 body.intro-pending .brand-mark {

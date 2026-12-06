@@ -1,35 +1,74 @@
 const ROTATED_CLASS = 'landscape-rotated';
 
-export function setupMobileLandscape(button, mobile) {
+export function setupMobileLandscape(button, toolbarButton, mobile, hideToolbar = () => {}) {
+  if (!mobile) return;
   const portrait = window.matchMedia('(orientation: portrait)');
-  if (!mobile || !portrait.matches) return;
-
   let enabled = false;
-  let entryPosition = 'intro';
+  let entryPosition = portrait.matches ? 'intro' : null;
+  let controlsHidden = false;
+  let timer;
   const classes = document.body.classList;
   const sync = () => {
     const rotated = enabled && portrait.matches;
     const rotationChanged = classes.contains(ROTATED_CLASS) !== rotated;
+    const inLandscape = enabled || !portrait.matches;
+    const immersive = controlsHidden && inLandscape;
     classes.toggle(ROTATED_CLASS, rotated);
-    button.hidden = !enabled && (!entryPosition || !portrait.matches);
+    classes.toggle('mobile-landscape', inLandscape);
+    classes.toggle('landscape-controls-hidden', immersive);
+    button.hidden = immersive || (!enabled && (!entryPosition || !portrait.matches));
     button.classList.toggle('landscape-toggle-intro', entryPosition === 'intro');
-    button.textContent = enabled ? '退出横屏' : '横屏';
+    toolbarButton.hidden = !enabled && !portrait.matches;
+    button.textContent = toolbarButton.textContent = enabled ? '退出横屏' : '横屏';
     if (rotationChanged) window.dispatchEvent(new Event('resize'));
   };
-  sync();
 
-  const timer = window.setTimeout(() => {
-    entryPosition = 'corner';
+  const hideControls = () => {
+    if (!enabled && portrait.matches) return;
+    controlsHidden = true;
     sync();
-  }, 4000);
+    hideToolbar();
+  };
 
-  button.addEventListener('click', () => {
+  const revealControls = () => {
+    if (!controlsHidden) return;
+    controlsHidden = false;
+    sync();
+  };
+
+  const finishPlayback = () => {
+    window.clearTimeout(timer);
+    entryPosition = null;
+    controlsHidden = false;
+    sync();
+  };
+
+  const toggle = () => {
     window.clearTimeout(timer);
     entryPosition = null;
     enabled = !enabled;
-    sync();
+    if (enabled) hideControls();
+    else {
+      controlsHidden = false;
+      sync();
+    }
+  };
+  button.addEventListener('click', toggle);
+  toolbarButton.addEventListener('click', toggle);
+  portrait.addEventListener('change', () => {
+    if (!portrait.matches && !enabled) hideControls();
+    else sync();
   });
-  portrait.addEventListener('change', sync);
+
+  if (portrait.matches) {
+    sync();
+    timer = window.setTimeout(() => {
+      entryPosition = 'corner';
+      sync();
+    }, 4000);
+  } else hideControls();
+
+  return { hideControls, revealControls, finishPlayback };
 }
 
 export function isLandscapeRotated() {

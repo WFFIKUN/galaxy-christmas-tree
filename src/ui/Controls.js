@@ -266,11 +266,14 @@ export class Controls {
     this.poetryLinesEl.innerHTML = '';
   }
 
-  async playIntroPoetry() {
+  async playIntroPoetry(onEnd = () => {}) {
     if (
       !this.introPoetry || this.experience.mode !== 'TREE' || this.experience.photoFireworks.playing ||
       !this.blessingModal.classList.contains('hidden')
-    ) return;
+    ) {
+      if (!this.experience.photoFireworks.playing) onEnd();
+      return;
+    }
     this.cancelIntroPoetry();
     const runId = this.poetryRunId;
 
@@ -354,13 +357,14 @@ export class Controls {
         if (!this._hasCustomBlessing()) {
           const finaleRunId = this.poetryRunId;
           await this.storedPhotosReady;
-          if (
-            finaleRunId !== this.poetryRunId || this.experience.mode !== 'TREE' ||
-            !this.experience.photoWall.items.some(photo => photo.dataUrl)
-          ) return;
+          if (finaleRunId !== this.poetryRunId) return;
+          if (this.experience.mode !== 'TREE' || !this.experience.photoWall.items.some(photo => photo.dataUrl)) {
+            onEnd();
+            return;
+          }
         }
         this.finale.play(this.blessing, () => {
-          if (this.experience.mode === 'TREE') this.experience.startPhotoFireworks();
+          if (this.experience.mode !== 'TREE' || !this.experience.startPhotoFireworks()) onEnd();
         });
       }, 3000);
     }, lastCharacterAt);

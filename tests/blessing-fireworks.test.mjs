@@ -149,12 +149,14 @@ test('fades the blessing for three seconds after the last character before start
 test('keeps the default opening blessing and skips automatic fireworks on an empty first visit', async (t) => {
   const controls = mockOpening(t);
   controls.blessing = controls._loadBlessing();
-  await controls.playIntroPoetry();
+  const onEnd = t.mock.fn();
+  await controls.playIntroPoetry(onEnd);
   t.mock.timers.tick(3000);
   assert.ok(controls.poetryLinesEl.children[0].textContent.length > 0);
   t.mock.timers.tick(3000);
   await Promise.resolve();
   assert.equal(controls.finale.play.mock.callCount(), 0);
+  assert.equal(onEnd.mock.callCount(), 1);
 });
 
 test('automatic fireworks still play with a saved signer, firework text, or uploaded photo', async (t) => {

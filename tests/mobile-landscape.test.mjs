@@ -3,14 +3,11 @@ import test from 'node:test';
 import { canvasPoint, setupMobileLandscape } from '../src/ui/MobileLandscape.js';
 
 test('the landscape entry moves to the corner after four seconds and stays usable', (t) => {
-  const { button, portrait } = mockPage(t);
-  setupMobileLandscape(button, false);
+  const { button, toolbarButton, portrait } = mockPage(t);
+  setupMobileLandscape(button, toolbarButton, false);
   assert.equal(button.hidden, true);
-  portrait.matches = false;
-  setupMobileLandscape(button, true);
-  assert.equal(button.hidden, true);
-  portrait.matches = true;
-  setupMobileLandscape(button, true);
+  assert.equal(toolbarButton.hidden, true);
+  setupMobileLandscape(button, toolbarButton, true);
   assert.equal(button.hidden, false);
   assert.ok(button.classList.contains('landscape-toggle-intro'));
   t.mock.timers.tick(3999);
@@ -23,16 +20,27 @@ test('the landscape entry moves to the corner after four seconds and stays usabl
 });
 
 test('entering and leaving landscape preserve the active view and map touches to the rotated canvas', (t) => {
-  const { button, portrait, classes } = mockPage(t);
+  const { button, toolbarButton, portrait, classes } = mockPage(t);
   const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, right: 390 }) };
-  setupMobileLandscape(button, true);
+  const hideToolbar = t.mock.fn();
+  const landscape = setupMobileLandscape(button, toolbarButton, true, hideToolbar);
   button.dispatchEvent(new Event('click'));
   assert.ok(classes.has('landscape-rotated'));
+  assert.ok(classes.has('landscape-controls-hidden'));
+  assert.equal(hideToolbar.mock.callCount(), 1);
   assert.equal(button.textContent, '退出横屏');
   t.mock.timers.tick(4000);
+  assert.equal(button.hidden, true);
+  landscape.revealControls();
   assert.equal(button.hidden, false);
   assert.equal(button.classList.contains('landscape-toggle-intro'), false);
   assert.deepEqual(canvasPoint(canvas, 310, 125), [125, 80]);
+
+  landscape.hideControls();
+  assert.equal(button.hidden, true);
+  landscape.finishPlayback();
+  assert.equal(button.hidden, false);
+  assert.equal(classes.has('landscape-controls-hidden'), false);
 
   portrait.matches = false;
   portrait.dispatchEvent(new Event('change'));
@@ -45,13 +53,24 @@ test('entering and leaving landscape preserve the active view and map touches to
   button.dispatchEvent(new Event('click'));
   assert.equal(classes.has('landscape-rotated'), false);
   assert.equal(button.hidden, true);
+  assert.equal(toolbarButton.hidden, false);
+  assert.equal(toolbarButton.textContent, '横屏');
+  toolbarButton.dispatchEvent(new Event('click'));
+  assert.ok(classes.has('landscape-rotated'));
 });
 
-function mockPage(t) {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const portrait = Object.assign(new EventTarget(), { matches: true });
+test('a show finished in portrait moves the entry to settings even before the prompt timer ends', (t) => {
+  const { button, toolbarButton } = mockPage(t);
+  const landscape = setupMobileLandscape(button, toolbarButton, true);
+  landscape.finishPlayback();
+  t.mock.timers.tick(4000);
+  assert.equal(button.hidden, true);
+  assert.equal(toolbarButton.hidden, false);
+});
+
+function makeButton() {
   const buttonClasses = new Set();
-  const button = Object.assign(new EventTarget(), {
+  return Object.assign(new EventTarget(), {
     hidden: true,
     textContent: '横屏',
     classList: {
@@ -62,6 +81,13 @@ function mockPage(t) {
       },
     },
   });
+}
+
+function mockPage(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const portrait = Object.assign(new EventTarget(), { matches: true });
+  const button = makeButton();
+  const toolbarButton = makeButton();
   const classes = new Set();
   globalThis.window = Object.assign(new EventTarget(), { matchMedia: () => portrait, setTimeout, clearTimeout });
   globalThis.document = {
@@ -79,5 +105,5 @@ function mockPage(t) {
     delete globalThis.window;
     delete globalThis.document;
   });
-  return { button, portrait, classes };
+  return { button, toolbarButton, portrait, classes };
 }

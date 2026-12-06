@@ -56,6 +56,7 @@ async function start() {
     errorOverlay.classList.add('hidden');
   }
   let controls = null;
+  let landscape;
 
   const photoStore = sharedTree ? null : new PhotoStore();
 
@@ -65,15 +66,22 @@ async function start() {
     onIntroStart: () => {
       document.body.classList.add('intro-pending');
       controls?.cancelIntroPoetry();
+      landscape?.hideControls();
     },
     onIntroReveal: () => document.body.classList.remove('intro-pending'),
     onIntroComplete: () => {
-      controls?.playIntroPoetry();
+      controls?.playIntroPoetry(() => landscape?.revealControls());
       handController.schedulePreload();
     },
     onFocusChange: () => controls?.syncModeUI(),
     onReticleUpdate: (st) => controls?.updateReticle(st),
-    onPhotoFireworksChange: (playing, failed) => controls?.syncPhotoFireworksUI(playing, failed),
+    onCanvasTap: () => landscape?.revealControls(),
+    onPhotoFireworksChange: (playing, failed, completed) => {
+      controls?.syncPhotoFireworksUI(playing, failed);
+      if (playing) landscape?.hideControls();
+      else if (completed) landscape?.finishPlayback();
+      else landscape?.revealControls();
+    },
     playFireworksWithoutPhotos: (complete) => controls.playFireworksWithoutPhotos(complete),
   });
 
@@ -105,7 +113,12 @@ async function start() {
   });
 
   controls = new Controls({ experience, handController, photoStore, sharedTree });
-  setupMobileLandscape(document.getElementById('btn-landscape'), experience.mobile);
+  landscape = setupMobileLandscape(
+    document.getElementById('btn-landscape'),
+    document.getElementById('btn-toolbar-landscape'),
+    experience.mobile,
+    () => controls.setToolbarHidden(true)
+  );
   controls.updateStatus({
     count: experience.treeParticles.particleCount,
     mode: experience.mode,
