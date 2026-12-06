@@ -2,6 +2,7 @@ import './style.css';
 import { Experience } from './scene/Experience.js';
 import { HandController } from './interaction/HandController.js';
 import { Controls } from './ui/Controls.js';
+import { setupMobileLandscape } from './ui/MobileLandscape.js';
 import { PhotoStore } from './storage/PhotoStore.js';
 import { readTreeShare, treeShareUrl } from './storage/TreeShare.js';
 
@@ -104,6 +105,7 @@ async function start() {
   });
 
   controls = new Controls({ experience, handController, photoStore, sharedTree });
+  setupMobileLandscape(document.getElementById('btn-landscape'), experience.mobile);
   controls.updateStatus({
     count: experience.treeParticles.particleCount,
     mode: experience.mode,

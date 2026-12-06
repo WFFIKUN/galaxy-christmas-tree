@@ -10,30 +10,21 @@ const PHOTO_CUTOFF = 1.2;
 const SPARK_RAYS = 228;
 const SPARK_TAIL = 6;
 
+const CENTER_SLOT = [0.50, 0.50, 0.90, 0.82];
 const PORTRAIT_SLOTS = {
-  2: [[0.75, 0.23, 0.39], [0.25, 0.23, 0.39]],
-  3: [[0.75, 0.13, 0.39], [0.25, 0.13, 0.39], [0.50, 0.33, 0.52]],
+  2: [[0.46, 0.285, 0.84, 0.39], [0.54, 0.715, 0.84, 0.39]],
+  3: [[0.49, 0.50, 0.84, 0.265], [0.46, 0.20, 0.84, 0.265], [0.54, 0.79, 0.84, 0.265]],
+};
+const LANDSCAPE_SLOTS = {
+  2: [[0.25, 0.50, 0.44, 0.80], [0.75, 0.50, 0.44, 0.80]],
+  3: [[0.50, 0.50, 0.32, 0.78], [0.165, 0.47, 0.30, 0.78], [0.835, 0.53, 0.30, 0.78]],
 };
 
-export function fireworkPhotoLayout(width, height, aspect, index, slots = 1) {
-  const compact = width / height < PHOTO_CUTOFF;
-  if (compact && slots > 1) {
-    const [x, y, widthRatio] = PORTRAIT_SLOTS[slots][index];
-    const photoWidth = Math.min(width * widthRatio, height * (slots === 2 ? 0.24 : 0.16) * aspect);
-    return { x: width * x, y: height * y, width: photoWidth, height: photoWidth / aspect };
-  }
-  if (slots === 3 && index !== 1) {
-    const photoWidth = Math.min(width * 0.25, height * 0.28 * aspect);
-    return { x: width * 0.82, y: height * (index === 0 ? 0.28 : 0.67), width: photoWidth, height: photoWidth / aspect };
-  }
-  const right = index % 2 === 0;
-  const photoWidth = Math.min(width * (compact ? 0.83 : 0.27), height * (compact ? 0.28 : 0.50) * aspect);
-  return {
-    x: width * (compact ? 0.50 : right ? 0.82 : 0.18),
-    y: height * (compact ? 0.25 : right ? 0.44 : 0.55),
-    width: photoWidth,
-    height: photoWidth / aspect,
-  };
+export function fireworkPhotoLayout(width, height, aspect, slot, slots = 1) {
+  const layout = width / height < PHOTO_CUTOFF ? PORTRAIT_SLOTS : LANDSCAPE_SLOTS;
+  const [x, y, widthRatio, heightRatio] = slots === 1 ? CENTER_SLOT : layout[slots][slot];
+  const photoWidth = Math.min(width * widthRatio, height * heightRatio * aspect);
+  return { x: width * x, y: height * y, width: photoWidth, height: photoWidth / aspect };
 }
 
 export function sampleFireworkImage(rgba, width, height) {
@@ -295,7 +286,7 @@ class PhotoFirework {
     this.detail.visible = false;
   }
 
-  start({ index, cloud }, reducedMotion) {
+  start(cloud, reducedMotion) {
     this.uniforms.u_motion.value = reducedMotion ? 0 : 1;
     this.photo.geometry.setAttribute('position', new THREE.BufferAttribute(cloud.positions, 3));
     this.photo.geometry.setAttribute('aColor', new THREE.BufferAttribute(cloud.colors, 3));
@@ -305,7 +296,7 @@ class PhotoFirework {
       texture.needsUpdate = true;
       this.detail.material.uniforms.u_image.value = texture;
     }
-    this.shot = { age: 0, index, aspect: cloud.aspect, cols: cloud.width, rows: cloud.height };
+    this.shot = { age: 0, aspect: cloud.aspect, cols: cloud.width, rows: cloud.height };
   }
 
   update(dt, width, height, accent, slot, slots) {
@@ -316,22 +307,22 @@ class PhotoFirework {
       this.clear();
       return false;
     }
-    const box = fireworkPhotoLayout(width, height, shot.aspect, slots === 1 ? shot.index : slot, slots);
+    const box = fireworkPhotoLayout(width, height, shot.aspect, slot, slots);
     const units = VIEW_HEIGHT / height;
     const compact = width / height < PHOTO_CUTOFF;
-    const sparkHalfWidth = slots === 1 ? width / 2 : width * (compact ? 0.24 : 0.18);
-    const sparkHalfHeight = slots > 1 && compact ? height * 0.16 : height * 0.33;
+    const sparkHalfWidth = compact ? width / 2 : width / (2 * slots);
+    const sparkHalfHeight = compact && slots > 1 ? height / (2 * slots) : height * 0.43;
     this.stage.position.set((box.x - width * 0.5) * units, (height * 0.5 - box.y) * units, 0);
     this.uniforms.u_extent.value.set(box.width * units, box.height * units);
     this.uniforms.u_sparkExtent.value.set(
       Math.min(box.x, width - box.x, sparkHalfWidth) * 0.94 * units,
-      Math.min(Math.min(box.y, height - box.y) * 0.78, sparkHalfHeight) * units
+      Math.min(Math.min(box.y, height - box.y) * 0.94, sparkHalfHeight) * units
     );
     this.uniforms.u_sparkSize.value = THREE.MathUtils.clamp(height / 240, 2.3, 4.6);
     this.uniforms.u_age.value = shot.age;
     this.uniforms.u_size.value = Math.max(1.15, Math.min(box.width / shot.cols, box.height / shot.rows) * 1.58);
     this.uniforms.u_accent.value.set(accent).convertLinearToSRGB();
-    this.backdrop.scale.set(1.23 * box.width * units, 1.23 * box.height * units, 1);
+    this.backdrop.scale.set(1.08 * box.width * units, 1.08 * box.height * units, 1);
     this.uniforms.u_detail.value = THREE.MathUtils.smoothstep(shot.age, 1.52, 2.02) *
       (1 - THREE.MathUtils.smoothstep(shot.age, 3.10, 3.62));
     this.detail.scale.set(box.width * units, box.height * units, 1);
@@ -406,15 +397,14 @@ export class PhotoFireworks {
   async _loadNext(run) {
     run.loading = true;
     while (this.run === run && run.index < run.photos.length) {
-      const index = run.index++;
       let cloud;
       try {
-        cloud = await this.decode(run.photos[index]);
+        cloud = await this.decode(run.photos[run.index++]);
       } catch {
         continue;
       }
       if (this.run !== run || !cloud.positions.length) continue;
-      run.pending = { index, cloud };
+      run.pending = cloud;
       break;
     }
     run.loading = false;

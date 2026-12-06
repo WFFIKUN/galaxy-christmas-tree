@@ -2,35 +2,40 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PhotoFireworks, fireworkPhotoLayout, sampleFireworkImage } from '../src/scene/PhotoFireworks.js';
 import { Experience } from '../src/scene/Experience.js';
+import { TreeParticles } from '../src/scene/TreeParticles.js';
+import { THEMES } from '../src/config/themes.js';
 import { Controls } from '../src/ui/Controls.js';
 
-test('photo bursts fit the side slots on desktop and stay above the tree on portrait screens', () => {
-  for (const aspect of [0.45, 1, 1.8, 3]) {
-    const right = fireworkPhotoLayout(1280, 720, aspect, 0);
-    const left = fireworkPhotoLayout(1280, 720, aspect, 1);
-    assert.ok(right.x - right.width * 0.60 >= 1280 * 0.65);
-    assert.ok(left.x + left.width * 0.60 <= 1280 * 0.35);
-    assert.ok(Math.abs(right.width / right.height - aspect) < 1e-6);
-    const portrait = fireworkPhotoLayout(390, 844, aspect, 0);
-    assert.equal(portrait.x, 195);
-    assert.ok(portrait.y + portrait.height * 0.60 < 844 * 0.44);
+test('a single firework photo uses the center and most of the available viewport', () => {
+  for (const [width, height] of [[1280, 720], [390, 844]]) {
+    for (const aspect of [0.45, 1, 1.8, 3]) {
+      const box = fireworkPhotoLayout(width, height, aspect, 0);
+      assert.equal(box.x, width / 2);
+      assert.equal(box.y, height / 2);
+      assert.ok(box.width >= Math.min(width * 0.88, height * 0.80 * aspect));
+      assert.ok(Math.abs(box.width / box.height - aspect) < 1e-6);
+    }
   }
 });
 
-test('overlapping photo fireworks fit in separate positions on desktop and portrait screens', () => {
+test('large concurrent photos fit side by side on desktop and stack on portrait screens', () => {
   for (const [width, height] of [[1280, 720], [390, 844]]) {
     for (const count of [2, 3]) {
       const boxes = Array.from({ length: count }, (_, index) => {
-        const { x, y, width: w, height: h } = fireworkPhotoLayout(width, height, index === 1 ? 0.45 : 3, index, count);
-        return { left: x - w * 0.62, right: x + w * 0.62, top: y - h * 0.62, bottom: y + h * 0.62 };
+        const aspect = index === 1 ? 0.45 : 3;
+        const { x, y, width: w, height: h } = fireworkPhotoLayout(width, height, aspect, index, count);
+        const minWidth = width < height
+          ? Math.min(width * 0.82, height * (count === 2 ? 0.38 : 0.26) * aspect)
+          : Math.min(width * (count === 2 ? 0.42 : 0.29), height * 0.75 * aspect);
+        assert.ok(w >= minWidth);
+        assert.ok(Math.abs(w / h - aspect) < 1e-6);
+        return { left: x - w * 0.54, right: x + w * 0.54, top: y - h * 0.54, bottom: y + h * 0.54 };
       });
       for (const [index, box] of boxes.entries()) {
         assert.ok(box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= height);
-        if (width < height) assert.ok(box.bottom < height * 0.44);
-        else assert.ok(box.right < width * 0.35 || box.left > width * 0.65);
         for (const other of boxes.slice(0, index)) {
-          assert.ok(box.left >= other.right || box.right <= other.left ||
-            box.top >= other.bottom || box.bottom <= other.top);
+          if (width < height) assert.ok(box.top >= other.bottom || box.bottom <= other.top);
+          else assert.ok(box.left >= other.right || box.right <= other.left);
         }
       }
     }
@@ -201,17 +206,17 @@ test('unbound sparks have their own wider burst area and separate trail samples'
   const { uniforms, sparks } = show.slots[0];
   const photo = uniforms.u_extent.value;
   const burst = uniforms.u_sparkExtent.value;
-  assert.ok(burst.x > photo.x * 0.65 && burst.y > photo.y * 0.54);
+  assert.ok(burst.x > photo.x * 0.65 && burst.y > photo.y * 0.50);
   const trails = sparks.geometry.getAttribute('position');
   assert.equal(trails.count, 228 * 6);
   assert.equal(trails.getX(0), trails.getX(1));
   assert.ok(trails.getY(0) < trails.getY(1));
   show.update(0, true, 390, 844);
-  assert.ok(burst.y < (2 * 8 * Math.tan(Math.PI / 10)) * 0.20);
+  assert.ok(burst.y > photo.y * 0.50 && burst.y < (2 * 8 * Math.tan(Math.PI / 10)) * 0.50);
   show.dispose();
 });
 
-test('a photo show waits for the tree, counts down, and returns to tree form without scattering', () => {
+test('a photo show waits for the tree and ends the particle countdown at three seconds', () => {
   let prepared = 0;
   const modes = [];
   globalThis.window = { matchMedia: () => ({ matches: false }) };
@@ -220,7 +225,7 @@ test('a photo show waits for the tree, counts down, and returns to tree form wit
     countdownElapsed: null,
     fireworkCountdown: false,
     photoWall: { items: [{ dataUrl: 'portrait' }] },
-    photoFireworks: { start: () => true },
+    photoFireworks: { hasPhotos: true, start: () => true },
     treeParticles: { prepareCountdown: () => prepared++ },
     setMode(mode) { this.mode = mode; modes.push(mode); this.cancelCountdown(); },
   });
@@ -231,15 +236,65 @@ test('a photo show waits for the tree, counts down, and returns to tree form wit
   experience._advanceCountdown(0.1, true);
   assert.equal(prepared, 1);
   assert.equal(experience.countdownElapsed, 0);
-  for (const expected of [1, 2, 3]) {
+  for (const expected of [1, 2]) {
     experience._advanceCountdown(1, true);
     assert.equal(experience.countdownElapsed, expected);
     assert.equal(experience.fireworkCountdown, true);
   }
-  experience._advanceCountdown(0.6, true);
+  experience._advanceCountdown(1, true);
   assert.equal(experience.countdownElapsed, null);
   assert.equal(experience.fireworkCountdown, false);
   assert.deepEqual(modes, ['TREE']);
+
+  experience.photoFireworks.hasPhotos = false;
+  experience.startPhotoFireworks();
+  experience._advanceCountdown(0, true);
+  experience._advanceCountdown(3, true);
+  assert.equal(experience.fireworkCountdown, true);
+  experience._advanceCountdown(0.5, true);
+  assert.equal(experience.fireworkCountdown, false);
+});
+
+test('the render path hides the tree during photo fireworks and restores it for posters and after the show', () => {
+  const scenes = [];
+  const experience = Object.assign(Object.create(Experience.prototype), {
+    scene: {}, postScene: {}, photoScene: {},
+    renderer: {
+      setRenderTarget() {}, setClearColor() {}, clear() {}, clearDepth() {},
+      render(scene) { scenes.push(scene); },
+    },
+    mainTarget: {},
+    compositeMat: { uniforms: { u_scene: {}, u_bloom: {} } },
+    quadMesh: {},
+    ribbonMesh: { mesh: { visible: true } },
+    treeParticles: new TreeParticles(THEMES.pinkGold),
+    photoWall: { shouldRender: () => true },
+    photoFireworks: { hasPhotos: true, scene: { visible: true } },
+    fireworkCountdown: true,
+  });
+  experience._renderFrame();
+  assert.equal(experience.treeParticles.starPoints.visible, true);
+
+  experience.fireworkCountdown = false;
+  scenes.length = 0;
+  experience._renderFrame();
+  assert.equal(experience.treeParticles.starPoints.visible, false);
+  assert.equal(experience.treeParticles.starDepthPoints.visible, false);
+  assert.equal(experience.treeParticles.uniforms.u_treeVisible.value, false);
+  assert.equal(experience.treeParticles.bigSnowPoints.visible, true);
+  assert.equal(experience.ribbonMesh.mesh.visible, false);
+  assert.deepEqual(scenes, [experience.scene, experience.postScene, experience.photoFireworks.scene]);
+
+  experience._renderFrame(false);
+  assert.equal(experience.treeParticles.starPoints.visible, true);
+  experience._renderFrame();
+  assert.equal(experience.treeParticles.starPoints.visible, false);
+  experience.photoFireworks.hasPhotos = false;
+  experience.photoFireworks.scene.visible = false;
+  experience._renderFrame();
+  assert.equal(experience.treeParticles.uniforms.u_treeVisible.value, true);
+  assert.equal(experience.ribbonMesh.mesh.visible, true);
+  experience.treeParticles.dispose();
 });
 
 test('clearing the opening blessing leaves the photo countdown scheduled', () => {

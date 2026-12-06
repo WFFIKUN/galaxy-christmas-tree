@@ -122,6 +122,7 @@ uniform float u_scatter;
 uniform float u_scatterTwist;
 uniform float u_countdown;
 uniform float u_countdownRestore;
+uniform bool u_treeVisible;
 uniform highp sampler2D u_digits;
 uniform float u_intro;
 uniform vec3 u_palette[5];
@@ -165,6 +166,13 @@ vec3 resolveRoleColor(float role, float secondaryBlend, float yPos) {
 
 void main() {
   int kind = int(aKind + 0.5);
+  bool treeBody = kind == 1 || kind == 2 || kind == 3 || kind == 8 || kind == 11
+    || (kind == 10 && position.y >= 0.4);
+  if (!u_treeVisible && (treeBody || kind == 6)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
   vec3 pTree = position;
 
   // 1. 树体模式动态（Y-up）
@@ -223,8 +231,6 @@ void main() {
   // 仅树身粒子重组。数字随相机朝向排列，保留薄薄一层景深。
   float digitAmount = 0.0;
   float sparkle = 0.0;
-  bool treeBody = kind == 1 || kind == 2 || kind == 3 || kind == 8 || kind == 11
-    || (kind == 10 && position.y >= 0.4);
   if (u_countdown >= 0.0 && treeBody) {
     float phase = min(u_countdown, 2.999);
     int digit = int(phase);
@@ -699,6 +705,7 @@ export class TreeParticles {
       u_scatterTwist: { value: 1.35 },
       u_countdown: { value: -1 },
       u_countdownRestore: { value: 0 },
+      u_treeVisible: { value: true },
       u_digits: { value: null },
       u_intro: { value: 0 },
       u_palette: {
@@ -1098,6 +1105,12 @@ export class TreeParticles {
 
   prepareCountdown() {
     this.uniforms.u_digits.value ??= createDigitTexture();
+  }
+
+  setTreeVisible(visible) {
+    this.uniforms.u_treeVisible.value = visible;
+    this.starPoints.visible = visible;
+    this.starDepthPoints.visible = visible;
   }
 
   update(dt, elapsed, pixelScale, scatterFactor, introProgress = 1, countdown = -1, countdownRestore = 0) {

@@ -6,6 +6,7 @@ import { SparkBurst } from './SparkBurst.js';
 import { ShootingStar } from './ShootingStar.js';
 import { PhotoWall } from './PhotoWall.js';
 import { PhotoFireworks } from './PhotoFireworks.js';
+import { canvasPoint, isLandscapeRotated } from '../ui/MobileLandscape.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const FIREWORK_COUNTDOWN_END = 3.46;
@@ -120,7 +121,6 @@ export class Experience {
     this.scatterFactor = 0;
     this.countdownElapsed = null;
     this.fireworkCountdown = false;
-    this.fireworkFraming = 0;
     this.autoRotate = true;
 
     this.introDuration = 3.6;
@@ -173,7 +173,7 @@ export class Experience {
   }
 
   _isPortraitPhone() {
-    return this.mobile && window.innerHeight > window.innerWidth * 1.1;
+    return this.mobile && this.canvas.clientHeight > this.canvas.clientWidth * 1.1;
   }
 
   _defaultDistance() {
@@ -384,7 +384,8 @@ export class Experience {
       return;
     }
     this.countdownElapsed += dt;
-    if (this.countdownElapsed >= FIREWORK_COUNTDOWN_END) this.cancelCountdown();
+    const end = this.photoFireworks.hasPhotos ? 3 : FIREWORK_COUNTDOWN_END;
+    if (this.countdownElapsed >= end) this.cancelCountdown();
   }
 
   _updateTree(dt, pixelScale) {
@@ -503,10 +504,14 @@ export class Experience {
   }
 
   triggerSparkAtClient(clientX, clientY) {
-    const rect = this.canvas.getBoundingClientRect();
-    this._ndc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-    this._ndc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    this._setPointerNDC(clientX, clientY);
     this.triggerSparkAtNDC(this._ndc.x, this._ndc.y);
+  }
+
+  _setPointerNDC(clientX, clientY) {
+    const [x, y] = canvasPoint(this.canvas, clientX, clientY);
+    this._ndc.x = x / Math.max(1, this.canvas.clientWidth) * 2 - 1;
+    this._ndc.y = 1 - y / Math.max(1, this.canvas.clientHeight) * 2;
   }
 
   triggerSparkAtNDC(ndcX, ndcY) {
@@ -662,10 +667,12 @@ export class Experience {
     ctx.drawImage(glCanvas, 0, 0);
 
     if (greetingText && greetingStyle) {
-      const canvasRect = this.canvas.getBoundingClientRect();
-      const sx = pic.width / Math.max(1, canvasRect.width);
-      const sy = pic.height / Math.max(1, canvasRect.height);
+      const sx = pic.width / Math.max(1, this.canvas.clientWidth);
+      const sy = pic.height / Math.max(1, this.canvas.clientHeight);
       const rect = greetingStyle.rect;
+      const rotated = isLandscapeRotated();
+      const [left, top] = canvasPoint(this.canvas, rotated ? rect.right : rect.left, rect.top);
+      const textHeight = rotated ? rect.width : rect.height;
       const fontPx = Math.max(16, parseFloat(greetingStyle.fontSize) * sx);
 
       ctx.save();
@@ -675,9 +682,9 @@ export class Experience {
       ctx.shadowBlur = 14 * sx;
       ctx.textBaseline = 'alphabetic';
 
-      const textX = greetingStyle.centered ? pic.width / 2 : rect.left * sx;
+      const textX = greetingStyle.centered ? pic.width / 2 : left * sx;
       ctx.textAlign = greetingStyle.centered ? 'center' : 'left';
-      ctx.fillText(greetingText, textX, (rect.top + rect.height * 0.80) * sy);
+      ctx.fillText(greetingText, textX, (top + textHeight * 0.80) * sy);
       ctx.restore();
     }
 
@@ -729,15 +736,11 @@ export class Experience {
     const cy = Math.cos(this.yaw);
     const sy = Math.sin(this.yaw);
 
-    const showFrame = frameTree ? this.fireworkFraming : 0;
-    const compactShow = this.camera.aspect < 1.2 ? showFrame : 0;
-    const targetY = (this._isPortraitPhone() ? 5.15 : 4.25) + 4.4 * compactShow;
+    const targetY = this._isPortraitPhone() ? 5.15 : 4.25;
     const wide = frameTree && !this.mobile && window.innerWidth > 820
       ? clamp((this.camera.aspect - 1.1) / 0.45, 0, 1)
       : 0;
-    const normalDistance = this.distance / (1 + 0.12 * wide * (1 - this.scatterFactor));
-    const showMinimum = this.camera.aspect < 1.2 ? 32 : 24 / Math.min(1, this.camera.aspect / 1.5);
-    const distance = THREE.MathUtils.lerp(normalDistance, Math.max(normalDistance, showMinimum), showFrame);
+    const distance = this.distance / (1 + 0.12 * wide * (1 - this.scatterFactor));
     this.camera.position.set(
       distance * cp * cy,
       targetY + distance * sp,
@@ -754,9 +757,8 @@ export class Experience {
   }
 
   _resize() {
-    const rect = this.canvas.getBoundingClientRect();
-    const cssW = Math.max(1, rect.width || window.innerWidth);
-    const cssH = Math.max(1, rect.height || window.innerHeight);
+    const cssW = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const cssH = Math.max(1, this.canvas.clientHeight || window.innerHeight);
 
     const preset = QUALITY_PRESETS[this.quality] || QUALITY_PRESETS.medium;
     let dpr = Math.min(window.devicePixelRatio || 1, this.mobile ? Math.min(1.2, preset.maxDpr) : preset.maxDpr);
@@ -792,6 +794,10 @@ export class Experience {
   }
 
   _renderFrame(drawPhotoFireworks = true) {
+    const hideTree = drawPhotoFireworks && this.photoFireworks.hasPhotos && !this.fireworkCountdown;
+    this.treeParticles.setTreeVisible(!hideTree);
+    this.ribbonMesh.mesh.visible = !hideTree;
+
     // 1. 场景主渲染 -> mainTarget
     this.renderer.setRenderTarget(this.mainTarget);
     this.renderer.setClearColor(0x000000, 1);
@@ -828,7 +834,7 @@ export class Experience {
     this.renderer.render(this.postScene, this.postCamera);
 
     // 6. 独立渲染 3D 照片挂件（绕过 Bloom 与色调映射，树形态下完全跳过零开销）
-    if (this.photoWall.shouldRender()) {
+    if (!hideTree && this.photoWall.shouldRender()) {
       this.renderer.clearDepth();
       this.renderer.render(this.photoScene, this.camera);
     }
@@ -883,8 +889,9 @@ export class Experience {
 
       if (this.dragging.size === 1) {
         const yawDir = e.pointerType === 'touch' || this.mobile ? 1 : -1;
-        this.targetYaw += dx * 0.0065 * yawDir;
-        this.targetPitch = clamp(this.targetPitch + dy * 0.0048, -0.08, 1.12);
+        const rotated = isLandscapeRotated();
+        this.targetYaw += (rotated ? dy : dx) * 0.0065 * yawDir;
+        this.targetPitch = clamp(this.targetPitch + (rotated ? -dx : dy) * 0.0048, -0.08, 1.12);
       } else if (this.dragging.size === 2) {
         const pts = [...this.dragging.values()];
         const d = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
@@ -904,9 +911,7 @@ export class Experience {
           (this.mode === 'SCATTER' || this.mode === 'FOCUS') &&
           this.introProgress >= 0.72
         ) {
-          const rect = this.canvas.getBoundingClientRect();
-          this._ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-          this._ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+          this._setPointerNDC(e.clientX, e.clientY);
           const hitId = this.resolvePhotoAtNDC(this._ndc.x, this._ndc.y, 4);
           if (this.mode === 'FOCUS') {
             this.exitFocus();
@@ -986,8 +991,6 @@ export class Experience {
       this._advanceCountdown(dt, treeReady);
 
       this._lerpTheme(dt);
-      const showFraming = this.photoFireworks.hasPhotos && (!this.fireworkCountdown || this.countdownElapsed >= 3) ? 1 : 0;
-      this.fireworkFraming = THREE.MathUtils.lerp(this.fireworkFraming, showFraming, 1 - Math.exp(-dt * 7));
       this._updateCamera();
 
       const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
@@ -1007,8 +1010,7 @@ export class Experience {
         this.introProgress,
         this.hoveredPhotoId
       );
-      const showReady = treeReady && !this.fireworkCountdown &&
-        (!this.photoFireworks.hasPhotos || this.fireworkFraming > 0.93);
+      const showReady = treeReady && !this.fireworkCountdown;
       this.photoFireworks.update(dt, showReady, this.renderW, this.renderH, this.targetTheme.accent);
 
       this._renderFrame();

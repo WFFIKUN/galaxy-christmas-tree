@@ -6,6 +6,7 @@ import { BlessingFinale } from './BlessingFinale.js';
 
 const GREETING_STORAGE_KEY = 'galaxy_tree_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_tree_blessing';
+const DEFAULT_GREETING = 'Merry Christmas';
 
 const DEFAULT_BLESSING = {
   to: 'TO: 亲爱的你',
@@ -57,8 +58,6 @@ export class Controls {
     this.btnCamCollapse = document.getElementById('btn-cam-collapse');
     this.btnCamClose = document.getElementById('btn-cam-close');
     this.camCollapsed = false;
-    this.viewportW = window.innerWidth;
-    this.viewportH = window.innerHeight;
     this._lastReticle = { visible: false, px: -1, py: -1, locked: false, pinching: false };
     this.gestureBadge = document.getElementById('gesture-badge');
     this.camProgress = document.getElementById('cam-progress');
@@ -96,7 +95,7 @@ export class Controls {
 
     this.themeButtons = new Map();
     this.editingGreeting = false;
-    this.savedGreeting = (sharedTree ? sharedTree.greeting : localStorage.getItem(GREETING_STORAGE_KEY)) || 'Merry Christmas';
+    this.savedGreeting = (sharedTree ? sharedTree.greeting : localStorage.getItem(GREETING_STORAGE_KEY)) || DEFAULT_GREETING;
 
     this._initGreeting();
     this._initThemeDots();
@@ -122,7 +121,7 @@ export class Controls {
       }
       this.refreshPhotoUI();
     } else {
-      this._loadStoredPhotos();
+      this.storedPhotosReady = this._loadStoredPhotos();
       new TreeShareDialog(() => ({
         greeting: this.savedGreeting,
         blessing: this.blessing,
@@ -157,6 +156,19 @@ export class Controls {
       // 忽略损坏的本地缓存
     }
     return { to: DEFAULT_BLESSING.to, lines: [...DEFAULT_BLESSING.lines] };
+  }
+
+  _hasCustomBlessing() {
+    const greeting = this.savedGreeting?.trim();
+    const { to, lines, sender, fireworkText } = this.blessing;
+    const recipient = to.trim();
+    const message = lines.map(line => line.trim()).filter(Boolean).join('\n');
+    return Boolean(
+      sender?.trim() || fireworkText?.trim() ||
+      (greeting && greeting !== DEFAULT_GREETING) ||
+      (recipient && recipient !== DEFAULT_BLESSING.to) ||
+      (message && message !== DEFAULT_BLESSING.lines.join('\n'))
+    );
   }
 
   openBlessingModal() {
@@ -332,13 +344,21 @@ export class Controls {
       t += 120;
     });
 
-    // 最后一个字出现后淡出，满 3 秒开始放烟花。
+    // 最后一个字出现后淡出 3 秒，再检查是否有内容可播放。
     schedule(() => {
       cursor.remove();
       this.introPoetry.classList.add('is-fading');
       this.introPoetry.classList.remove('is-visible');
-      schedule(() => {
+      schedule(async () => {
         this.cancelIntroPoetry();
+        if (!this._hasCustomBlessing()) {
+          const finaleRunId = this.poetryRunId;
+          await this.storedPhotosReady;
+          if (
+            finaleRunId !== this.poetryRunId || this.experience.mode !== 'TREE' ||
+            !this.experience.photoWall.items.some(photo => photo.dataUrl)
+          ) return;
+        }
         this.finale.play(this.blessing, () => {
           if (this.experience.mode === 'TREE') this.experience.startPhotoFireworks();
         });
@@ -372,8 +392,8 @@ export class Controls {
 
   _initHintText() {
     const update = () => {
-      this.viewportW = window.innerWidth;
-      this.viewportH = window.innerHeight;
+      this.viewportW = this.experience.canvas.clientWidth || window.innerWidth;
+      this.viewportH = this.experience.canvas.clientHeight || window.innerHeight;
       const compact = this.experience.mobile || this.viewportW <= 820;
       if (compact) {
         this.hintEl.textContent = this.shared
@@ -412,14 +432,19 @@ export class Controls {
     const isScatter = this.experience.mode === 'SCATTER';
     const isFocus = this.experience.mode === 'FOCUS';
     const hideGreeting = isScatter || isFocus;
-    if (hideGreeting && this.editingGreeting) this._finishEditGreeting(true);
-    this.greetingEl.inert = hideGreeting;
-    this.greetingEl.classList.toggle('greeting-hidden', hideGreeting);
+    this._syncGreetingVisibility();
     if (hideGreeting && (this.poetryTimers.length || this.finale.frame)) {
       this.cancelIntroPoetry();
     }
     this.modeLabel.textContent = isScatter ? '聚合成树' : '星云散开';
     this.btnMode.classList.toggle('active', hideGreeting);
+  }
+
+  _syncGreetingVisibility() {
+    const hidden = this.experience.mode !== 'TREE' || this.experience.photoFireworks.hasPhotos;
+    if (hidden && this.editingGreeting) this._finishEditGreeting(true);
+    this.greetingEl.inert = hidden;
+    this.greetingEl.classList.toggle('greeting-hidden', hidden);
   }
 
   updateStatus({ count, ms, mode, theme, fps }) {
@@ -434,6 +459,7 @@ export class Controls {
     this.btnPhotoFireworks.classList.toggle('active', playing);
     this.btnPhotoFireworks.setAttribute('aria-pressed', String(playing));
     this.btnPhotoFireworks.textContent = playing ? '停止烟花' : '烟花秀';
+    this._syncGreetingVisibility();
     if (!playing && this.plainFireworksActive) {
       this.plainFireworksActive = false;
       this.finale.cancel();
@@ -645,7 +671,7 @@ export class Controls {
   _beginEditGreeting() {
     if (this.shared || this.editingGreeting) return;
     this.editingGreeting = true;
-    this.savedGreeting = this.greetingEl.textContent.trim() || 'Merry Christmas';
+    this.savedGreeting = this.greetingEl.textContent.trim() || DEFAULT_GREETING;
     this.greetingEl.contentEditable = 'true';
     this.greetingEl.focus();
 
@@ -663,7 +689,7 @@ export class Controls {
 
     if (save) {
       const next = this.greetingEl.textContent.replace(/\s+/g, ' ').trim();
-      this.savedGreeting = next || 'Merry Christmas';
+      this.savedGreeting = next || DEFAULT_GREETING;
       this.greetingEl.textContent = this.savedGreeting;
       localStorage.setItem(GREETING_STORAGE_KEY, this.savedGreeting);
     } else {

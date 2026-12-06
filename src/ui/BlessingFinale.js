@@ -257,7 +257,7 @@ export class BlessingFinale {
     const pearl = sparkSprite('#e9a9ff');
     const bursts = reduced ? [] : standalone ? makeSideBursts(
       [['#ffc877', amber], ['#ffad92', rose], ['#b9caff', blue], ['#f2bdff', pearl]],
-      window.innerWidth <= 820
+      (this.canvas.clientWidth || window.innerWidth) <= 820
     ) : [
       makeBurst(0.17, 0.25, 0.54, '#ffc877', amber, 1.03),
       makeBurst(0.80, 0.21, 0.72, '#b9caff', blue, 0.94),
@@ -282,8 +282,8 @@ export class BlessingFinale {
         complete();
         return;
       }
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = this.canvas.clientWidth || window.innerWidth;
+      const h = this.canvas.clientHeight || window.innerHeight;
       if (w !== width || h !== height) {
         width = w;
         height = h;
