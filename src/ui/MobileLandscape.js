@@ -5,70 +5,62 @@ export function setupMobileLandscape(button, toolbarButton, mobile, hideToolbar 
   const portrait = window.matchMedia('(orientation: portrait)');
   let enabled = false;
   let entryPosition = portrait.matches ? 'intro' : null;
+  let playing = false;
   let controlsHidden = false;
   let timer;
   const classes = document.body.classList;
   const sync = () => {
     const rotated = enabled && portrait.matches;
     const rotationChanged = classes.contains(ROTATED_CLASS) !== rotated;
-    const inLandscape = enabled || !portrait.matches;
-    const immersive = controlsHidden && inLandscape;
     classes.toggle(ROTATED_CLASS, rotated);
-    classes.toggle('mobile-landscape', inLandscape);
-    classes.toggle('landscape-controls-hidden', immersive);
-    button.hidden = immersive || (!enabled && (!entryPosition || !portrait.matches));
+    classes.toggle('mobile-playback', playing);
+    classes.toggle('playback-controls-hidden', controlsHidden);
+    button.hidden = !playing || controlsHidden || (!enabled && (!entryPosition || !portrait.matches));
     button.classList.toggle('landscape-toggle-intro', entryPosition === 'intro');
     toolbarButton.hidden = !enabled && !portrait.matches;
     button.textContent = toolbarButton.textContent = enabled ? '退出横屏' : '横屏';
     if (rotationChanged) window.dispatchEvent(new Event('resize'));
   };
 
-  const hideControls = () => {
-    if (!enabled && portrait.matches) return;
-    controlsHidden = true;
+  const setPlaying = (nextPlaying) => {
+    if (playing === nextPlaying) return;
+    playing = nextPlaying;
+    controlsHidden = false;
+    if (!playing) {
+      window.clearTimeout(timer);
+      entryPosition = null;
+    }
     sync();
     hideToolbar();
   };
 
-  const revealControls = () => {
-    if (!controlsHidden) return;
-    controlsHidden = false;
+  const toggleControls = () => {
+    if (!playing) return;
+    controlsHidden = !controlsHidden;
     sync();
-  };
-
-  const finishPlayback = () => {
-    window.clearTimeout(timer);
-    entryPosition = null;
-    controlsHidden = false;
-    sync();
+    if (controlsHidden) hideToolbar();
   };
 
   const toggle = () => {
     window.clearTimeout(timer);
     entryPosition = null;
     enabled = !enabled;
-    if (enabled) hideControls();
-    else {
-      controlsHidden = false;
-      sync();
-    }
+    sync();
+    hideToolbar();
   };
   button.addEventListener('click', toggle);
   toolbarButton.addEventListener('click', toggle);
-  portrait.addEventListener('change', () => {
-    if (!portrait.matches && !enabled) hideControls();
-    else sync();
-  });
+  portrait.addEventListener('change', sync);
 
+  sync();
   if (portrait.matches) {
-    sync();
     timer = window.setTimeout(() => {
       entryPosition = 'corner';
       sync();
     }, 4000);
-  } else hideControls();
+  }
 
-  return { hideControls, revealControls, finishPlayback };
+  return { setPlaying, toggleControls };
 }
 
 export function isLandscapeRotated() {

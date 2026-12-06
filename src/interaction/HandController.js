@@ -1,6 +1,10 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { mediaPipeAssetLoader } from './MediaPipeAssetLoader.js';
 
+const FIREWORKS_GESTURES = [3, 2, 1];
+const FIREWORKS_POSE_HOLD_MS = 140;
+const FIREWORKS_STEP_WINDOW_MS = 2200;
+
 const HAND_CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4],
   [0, 5], [5, 6], [6, 7], [7, 8],
@@ -18,6 +22,7 @@ export class HandController {
     this.onStateChange = options.onStateChange || (() => {});
     this.onGestureLabel = options.onGestureLabel || (() => {});
     this.onModeCommand = options.onModeCommand || (() => {});
+    this.onFireworksGesture = options.onFireworksGesture || (() => {});
     this.onPinchSpark = options.onPinchSpark || (() => {});
     this.onPinchGrab = options.onPinchGrab || (() => {});
     this.onPinchRelease = options.onPinchRelease || (() => {});
@@ -38,6 +43,7 @@ export class HandController {
     // 防抖与手势状态
     this.pendingMode = null;
     this.pendingSince = 0;
+    this.fireworksGesture = null;
     this.lastPinchBurstTs = 0;
     this.isPinching = false;
     this.pinchReleaseSince = 0;
@@ -280,6 +286,7 @@ export class HandController {
       this.handState.zoomFactor = null;
       this.smoothedPalmSpan = null;
       this.pendingMode = null;
+      this.fireworksGesture = null;
       this.isPinching = false;
       this.pinchReleaseSince = 0;
       this._emitLabel('未检测到手掌', false);
@@ -303,11 +310,18 @@ export class HandController {
     const palmSize = Math.max(0.05, Math.hypot(lm[9].x - wrist.x, lm[9].y - wrist.y));
     const tips = [8, 12, 16, 20];
     let sumDist = 0;
-    for (const idx of tips) {
-      sumDist += Math.hypot(lm[idx].x - wrist.x, lm[idx].y - wrist.y);
+    let extendedFingers = 0;
+    for (const [finger, tip] of tips.entries()) {
+      const tipDistance = Math.hypot(lm[tip].x - wrist.x, lm[tip].y - wrist.y);
+      sumDist += tipDistance;
+      const joint = lm[tip - 2];
+      const jointDistance = Math.hypot(joint.x - wrist.x, joint.y - wrist.y);
+      if (tipDistance - jointDistance > palmSize * 0.20) extendedFingers |= 1 << finger;
     }
     const openScore = sumDist / (4 * palmSize);
     const pinchRatio = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / palmSize;
+    const fingerCount = extendedFingers === 7 ? 3 : extendedFingers === 3 ? 2 : extendedFingers === 1 ? 1 : 0;
+    const fireworksLabel = this._trackFireworksGesture(pinchRatio >= 0.36 && !this.isPinching ? fingerCount : 0, now);
 
     // 手指接近闭合时提前锁住准星，避免捏合动作本身带偏位置。
     const midX = (lm[4].x + lm[8].x) * 0.5;
@@ -375,6 +389,9 @@ export class HandController {
 
       if (this.isPinching) {
         this.pendingMode = null;
+      } else if (fireworksLabel || fingerCount === 3) {
+        label = fireworksLabel || '稳住三指 · 准备烟花';
+        this.pendingMode = null;
       } else if (openScore > 1.72) {
         label = '张掌 · 星云散开';
         this._debounceMode('SCATTER', now);
@@ -389,6 +406,26 @@ export class HandController {
     this.handState.pinching = this.isPinching;
     this.handState.aimFrozen = pinchRatio < 0.44 || this.isPinching;
     this._emitLabel(label, true);
+  }
+
+  _trackFireworksGesture(count, now) {
+    const gesture = this.fireworksGesture ??= { candidate: 0, since: 0, pose: 0, step: 0, deadline: 0 };
+    if (now > gesture.deadline) gesture.step = 0;
+    if (count !== gesture.candidate) {
+      gesture.candidate = count;
+      gesture.since = now;
+    } else if (count !== gesture.pose && now - gesture.since >= FIREWORKS_POSE_HOLD_MS) {
+      gesture.pose = count;
+      if (count === FIREWORKS_GESTURES[gesture.step]) gesture.step++;
+      else gesture.step = count === FIREWORKS_GESTURES[0] ? 1 : 0;
+      gesture.deadline = now + FIREWORKS_STEP_WINDOW_MS;
+      if (gesture.step === FIREWORKS_GESTURES.length) {
+        gesture.step = 0;
+        this.onFireworksGesture();
+        return '3 · 2 · 1 · 烟花秀';
+      }
+    }
+    return gesture.step ? `烟花手势 · 请比 ${FIREWORKS_GESTURES[gesture.step]}` : '';
   }
 
   _debounceMode(targetMode, now) {
@@ -444,6 +481,7 @@ export class HandController {
 
   stop() {
     this.enabled = false;
+    this.fireworksGesture = null;
     cancelAnimationFrame(this.rafId);
     this.handState.detected = false;
     this.handState.pinching = false;

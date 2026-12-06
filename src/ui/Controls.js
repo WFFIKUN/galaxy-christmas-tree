@@ -20,11 +20,13 @@ const DEFAULT_BLESSING = {
 };
 
 export class Controls {
-  constructor({ experience, handController, photoStore, sharedTree }) {
+  constructor({ experience, handController, photoStore, sharedTree, onOpeningPlaybackChange }) {
     this.experience = experience;
     this.handController = handController;
     this.photoStore = photoStore;
     this.shared = Boolean(sharedTree);
+    this.openingPlaying = false;
+    this.onOpeningPlaybackChange = onOpeningPlaybackChange;
 
     this.greetingEl = document.getElementById('greeting');
     this.btnRotate = document.getElementById('btn-rotate');
@@ -254,6 +256,11 @@ export class Controls {
   cancelIntroPoetry() {
     if (!this.plainFireworksActive) this.finale.cancel();
     if (!this.experience.fireworkCountdown) this.experience.cancelCountdown();
+    this._clearIntroPoetry();
+    this._setOpeningPlaying(false);
+  }
+
+  _clearIntroPoetry() {
     this.poetryRunId += 1;
     for (const id of this.poetryTimers) {
       clearTimeout(id);
@@ -266,15 +273,19 @@ export class Controls {
     this.poetryLinesEl.innerHTML = '';
   }
 
-  async playIntroPoetry(onEnd = () => {}) {
+  _setOpeningPlaying(playing) {
+    if (Boolean(this.openingPlaying) === playing) return;
+    this.openingPlaying = playing;
+    this.onOpeningPlaybackChange?.();
+  }
+
+  async playIntroPoetry() {
     if (
       !this.introPoetry || this.experience.mode !== 'TREE' || this.experience.photoFireworks.playing ||
       !this.blessingModal.classList.contains('hidden')
-    ) {
-      if (!this.experience.photoFireworks.playing) onEnd();
-      return;
-    }
+    ) return;
     this.cancelIntroPoetry();
+    this._setOpeningPlaying(true);
     const runId = this.poetryRunId;
 
     const preloadPromise = this._preloadBlessingFonts(this.blessing);
@@ -353,18 +364,19 @@ export class Controls {
       this.introPoetry.classList.add('is-fading');
       this.introPoetry.classList.remove('is-visible');
       schedule(async () => {
-        this.cancelIntroPoetry();
+        this._clearIntroPoetry();
         if (!this._hasCustomBlessing()) {
           const finaleRunId = this.poetryRunId;
           await this.storedPhotosReady;
           if (finaleRunId !== this.poetryRunId) return;
           if (this.experience.mode !== 'TREE' || !this.experience.photoWall.items.some(photo => photo.dataUrl)) {
-            onEnd();
+            this._setOpeningPlaying(false);
             return;
           }
         }
         this.finale.play(this.blessing, () => {
-          if (this.experience.mode !== 'TREE' || !this.experience.startPhotoFireworks()) onEnd();
+          if (this.experience.mode === 'TREE') this.experience.startPhotoFireworks();
+          this._setOpeningPlaying(false);
         });
       }, 3000);
     }, lastCharacterAt);
@@ -437,7 +449,7 @@ export class Controls {
     const isFocus = this.experience.mode === 'FOCUS';
     const hideGreeting = isScatter || isFocus;
     this._syncGreetingVisibility();
-    if (hideGreeting && (this.poetryTimers.length || this.finale.frame)) {
+    if (hideGreeting && this.openingPlaying) {
       this.cancelIntroPoetry();
     }
     this.modeLabel.textContent = isScatter ? '聚合成树' : '星云散开';
@@ -719,6 +731,12 @@ export class Controls {
     if (moveFocus) (hidden ? this.btnToolbarShow : this.btnRotate).focus({ preventScroll: true });
   }
 
+  startFireworks() {
+    if (this.experience.photoFireworks.playing || !this.experience.startPhotoFireworks()) return;
+    this.cancelIntroPoetry();
+    if (this.experience.mobile || this.viewportW <= 820) this.setToolbarHidden(true);
+  }
+
   _bindEvents() {
     this.btnRotate.addEventListener('click', () => {
       this.experience.setAutoRotate(!this.experience.autoRotate);
@@ -740,10 +758,7 @@ export class Controls {
         this.experience.photoFireworks.stop();
         return;
       }
-      if (this.experience.startPhotoFireworks()) {
-        this.cancelIntroPoetry();
-        if (this.experience.mobile || this.viewportW <= 820) this.setToolbarHidden(true);
-      }
+      this.startFireworks();
     });
 
     this.selectQuality.addEventListener('change', (e) => {

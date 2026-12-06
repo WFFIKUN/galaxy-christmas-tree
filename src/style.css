@@ -73,11 +73,11 @@ body.landscape-rotated {
 }
 
 body:not(.intro-pending) .landscape-toggle:not(.landscape-toggle-intro),
-body.mobile-landscape .landscape-toggle {
+body.mobile-playback .landscape-toggle:not(.landscape-toggle-intro) {
   right: calc(64px + var(--view-safe-right));
 }
 
-body.landscape-controls-hidden .toolbar-restore {
+body.playback-controls-hidden .toolbar-restore {
   display: none;
 }
 
@@ -512,6 +512,10 @@ option {
   color: rgba(246, 232, 218, 0.72);
 }
 
+.gesture-fireworks {
+  grid-column: 1 / -1;
+}
+
 .hint {
   position: fixed;
   bottom: max(16px, var(--view-safe-bottom));
@@ -699,7 +703,7 @@ select:focus-visible,
     padding: 7px;
   }
 
-  .gesture-legend {
+  .gesture-legend > :not(.gesture-fireworks) {
     display: none;
   }
 }
@@ -1125,8 +1129,8 @@ a.tool-btn {
 }
 
 body.intro-pending .greeting,
-body.intro-pending:not(.mobile-landscape) .toolbar,
-body.intro-pending:not(.mobile-landscape) .toolbar-restore,
+body.intro-pending:not(.mobile-playback) .toolbar,
+body.intro-pending:not(.mobile-playback) .toolbar-restore,
 body.intro-pending .hint,
 body.intro-pending .status,
 body.intro-pending .brand-mark {

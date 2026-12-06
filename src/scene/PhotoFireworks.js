@@ -20,9 +20,24 @@ const LANDSCAPE_SLOTS = {
   3: [[0.50, 0.50, 0.32, 0.78], [0.165, 0.47, 0.30, 0.78], [0.835, 0.53, 0.30, 0.78]],
 };
 
-export function fireworkPhotoLayout(width, height, aspect, slot, slots = 1) {
-  const layout = width / height < PHOTO_CUTOFF ? PORTRAIT_SLOTS : LANDSCAPE_SLOTS;
-  const [x, y, widthRatio, heightRatio] = slots === 1 ? CENTER_SLOT : layout[slots][slot];
+const MOBILE_CENTER_SLOT = [0.50, 0.50, 0.92, 0.90];
+const MOBILE_PORTRAIT_SLOTS = {
+  2: [[0.49, 0.265, 0.90, 0.43], [0.51, 0.735, 0.90, 0.43]],
+  3: [[0.50, 0.50, 0.90, 0.288], [0.49, 0.182, 0.90, 0.288], [0.51, 0.818, 0.90, 0.288]],
+};
+const MOBILE_LANDSCAPE_SLOTS = {
+  2: [[0.25, 0.50, 0.453, 0.89], [0.75, 0.50, 0.453, 0.89]],
+  3: [[0.50, 0.50, 0.32, 0.89], [0.164, 0.50, 0.302, 0.89], [0.836, 0.50, 0.302, 0.89]],
+};
+const MOBILE_GROUP_TAILS = [[], [1], [2], [1, 2], [1, 2, 1], [2, 1, 2]];
+
+export function fireworkPhotoLayout(width, height, aspect, slot, slots = 1, mobile = false) {
+  const compact = width / height < PHOTO_CUTOFF;
+  const portrait = mobile ? MOBILE_PORTRAIT_SLOTS : PORTRAIT_SLOTS;
+  const landscape = mobile ? MOBILE_LANDSCAPE_SLOTS : LANDSCAPE_SLOTS;
+  const layout = compact ? portrait : landscape;
+  const center = mobile ? MOBILE_CENTER_SLOT : CENTER_SLOT;
+  const [x, y, widthRatio, heightRatio] = slots === 1 ? center : layout[slots][slot];
   const photoWidth = Math.min(width * widthRatio, height * heightRatio * aspect);
   return { x: width * x, y: height * y, width: photoWidth, height: photoWidth / aspect };
 }
@@ -299,7 +314,7 @@ class PhotoFirework {
     this.shot = { age: 0, aspect: cloud.aspect, cols: cloud.width, rows: cloud.height };
   }
 
-  update(dt, width, height, accent, slot, slots) {
+  update(dt, width, height, accent, slot, slots, mobile) {
     const shot = this.shot;
     if (!shot) return false;
     shot.age += dt;
@@ -307,7 +322,7 @@ class PhotoFirework {
       this.clear();
       return false;
     }
-    const box = fireworkPhotoLayout(width, height, shot.aspect, slot, slots);
+    const box = fireworkPhotoLayout(width, height, shot.aspect, slot, slots, mobile);
     const units = VIEW_HEIGHT / height;
     const compact = width / height < PHOTO_CUTOFF;
     const sparkHalfWidth = compact ? width / 2 : width / (2 * slots);
@@ -360,9 +375,14 @@ export class PhotoFireworks {
     return Boolean(this.run?.photos.length);
   }
 
-  start(photos, reducedMotion = false) {
+  start(photos, reducedMotion = false, mobile = false) {
     if (this.playing) return false;
-    const count = Math.min(3, Math.ceil(photos.length / 6));
+    const groupSizes = mobile ? [] : null;
+    if (groupSizes) {
+      for (let remaining = photos.length; remaining >= 6; remaining -= 6) groupSizes.push(1, 2, 3);
+      groupSizes.push(...MOBILE_GROUP_TAILS[photos.length % 6]);
+    }
+    const count = groupSizes ? Math.max(0, ...groupSizes) : Math.min(3, Math.ceil(photos.length / 6));
     while (this.slots.length < count) {
       const firework = new PhotoFirework();
       this.slots.push(firework);
@@ -374,7 +394,9 @@ export class PhotoFireworks {
       reducedMotion,
       index: 0,
       shown: 0,
-      pending: null,
+      pending: [],
+      groupSizes,
+      group: null,
       loading: false,
       launchDelay: 0,
       plainStarted: false,
@@ -397,7 +419,8 @@ export class PhotoFireworks {
 
   async _loadNext(run) {
     run.loading = true;
-    while (this.run === run && run.index < run.photos.length) {
+    const size = run.groupSizes ? run.groupSizes.shift() : 1;
+    while (this.run === run && run.pending.length < size && run.index < run.photos.length) {
       let cloud;
       try {
         cloud = await this.decode(run.photos[run.index++]);
@@ -405,11 +428,10 @@ export class PhotoFireworks {
         continue;
       }
       if (this.run !== run || !cloud.positions.length) continue;
-      run.pending = cloud;
-      break;
+      run.pending.push(cloud);
     }
     run.loading = false;
-    if (this.run === run && !run.pending && !this.scene.visible) {
+    if (this.run === run && !run.pending.length && !run.group && !this.scene.visible) {
       this.stop(run.shown > 0 ? 'completed' : 'failed');
     }
   }
@@ -427,13 +449,18 @@ export class PhotoFireworks {
       return;
     }
 
-    const count = run.slots.length;
+    const mobile = Boolean(run.groupSizes);
+    if (mobile && !run.group && !run.loading && run.pending.length) {
+      run.group = { photos: run.pending, size: run.pending.length };
+      run.pending = [];
+    }
+    const count = run.group?.size ?? run.slots.length;
+    const pending = mobile ? run.group?.photos : run.pending;
     run.launchDelay = Math.max(0, run.launchDelay - dt);
-    if (run.pending && run.launchDelay === 0) {
+    if (pending?.length && run.launchDelay === 0) {
       const firework = run.slots.find((effect) => !effect.shot);
       if (firework) {
-        firework.start(run.pending, run.reducedMotion);
-        run.pending = null;
+        firework.start(pending.shift(), run.reducedMotion);
         run.launchDelay = count > 1 ? STAGGER_SECONDS : 0;
         run.shown++;
       }
@@ -441,16 +468,17 @@ export class PhotoFireworks {
 
     let visible = false;
     for (const [slot, firework] of run.slots.entries()) {
-      if (firework.update(dt, width, height, accent, slot, count)) visible = true;
+      if (firework.update(dt, width, height, accent, slot, count, mobile)) visible = true;
     }
+    if (!visible && run.group && !run.group.photos.length) run.group = null;
     this.scene.visible = visible;
     if (visible && this.camera.aspect !== width / height) {
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
     }
-    if (!run.loading && !run.pending && (count > 1 || !visible)) {
+    if (!run.loading && !run.pending.length && (mobile || count > 1 || !visible)) {
       if (run.index < run.photos.length) this._loadNext(run);
-      else if (!visible) this.stop(run.shown > 0 ? 'completed' : 'failed');
+      else if (!visible && !run.group) this.stop(run.shown > 0 ? 'completed' : 'failed');
     }
   }
 

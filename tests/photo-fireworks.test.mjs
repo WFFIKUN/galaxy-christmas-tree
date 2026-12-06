@@ -42,6 +42,29 @@ test('large concurrent photos fit side by side on desktop and stack on portrait 
   }
 });
 
+test('mobile photo groups use more screen area without overlapping in either orientation', () => {
+  for (const [width, height] of [[390, 844], [844, 390]]) {
+    for (const count of [1, 2, 3]) {
+      for (const aspect of [0.45, 1, 3]) {
+        const boxes = [];
+        for (let slot = 0; slot < count; slot++) {
+          const { x, y, width: w, height: h } = fireworkPhotoLayout(width, height, aspect, slot, count, true);
+          const previous = fireworkPhotoLayout(width, height, aspect, slot, count);
+          if (count === 1) assert.ok(w > previous.width);
+          else assert.ok(w >= previous.width);
+          const box = { left: x - w * 0.54, right: x + w * 0.54, top: y - h * 0.54, bottom: y + h * 0.54 };
+          assert.ok(box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= height);
+          for (const other of boxes) {
+            assert.ok(box.left >= other.right || box.right <= other.left ||
+              box.top >= other.bottom || box.bottom <= other.top);
+          }
+          boxes.push(box);
+        }
+      }
+    }
+  }
+});
+
 test('particles keep the source colors and skip transparent pixels', () => {
   const cloud = sampleFireworkImage(new Uint8ClampedArray([
     20, 40, 80, 255, 255, 100, 0, 0, 90, 210, 255, 255,
@@ -104,6 +127,43 @@ test('photo count limits overlapping shots and each photo forms one second after
     assert.equal(show.playing, false);
     assert.deepEqual([...played], photos);
     show.dispose();
+  }
+});
+
+test('mobile shows alternate single, double and triple groups without repeating or losing photos', async (t) => {
+  const photos = ['a', 'bad', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const show = new PhotoFireworks(() => {}, async (id) => {
+    if (id === 'bad') throw new Error('Unreadable photo');
+    const frame = sampleFireworkImage(new Uint8ClampedArray([180, 120, 90, 255]), 1, 1);
+    frame.source = { id };
+    return frame;
+  });
+  t.after(() => show.dispose());
+  show.start(photos, false, true);
+
+  const groups = [];
+  let current = new Map();
+  for (let frame = 0; show.playing && frame < 140; frame++) {
+    await new Promise(resolve => setImmediate(resolve));
+    const width = frame < 40 ? 390 : 844;
+    show.update(0.25, true, width, width === 390 ? 844 : 390);
+    const stages = show.scene.children.filter(stage => stage.visible);
+    if (!stages.length && current.size) {
+      groups.push([...current]);
+      current = new Map();
+    }
+    for (const stage of stages) {
+      const { id } = stage.children[1].material.uniforms.u_image.value.image;
+      if (!current.has(id)) current.set(id, frame);
+    }
+  }
+
+  assert.equal(show.playing, false);
+  assert.deepEqual(groups.map(group => group.map(([id]) => id)), [['a'], ['b', 'c'], ['d', 'e', 'f'], ['g']]);
+  for (const group of groups) {
+    for (let index = 1; index < group.length; index++) {
+      assert.equal(group[index][1] - group[index - 1][1], 4);
+    }
   }
 });
 
@@ -218,18 +278,24 @@ test('unbound sparks have their own wider burst area and separate trail samples'
 
 test('a photo show waits for the tree and ends the particle countdown at three seconds', () => {
   let prepared = 0;
+  let startArgs;
   const modes = [];
   globalThis.window = { matchMedia: () => ({ matches: false }) };
   const experience = Object.assign(Object.create(Experience.prototype), {
     mode: 'SCATTER',
+    mobile: true,
     countdownElapsed: null,
     fireworkCountdown: false,
     photoWall: { items: [{ dataUrl: 'portrait' }] },
-    photoFireworks: { hasPhotos: true, start: () => true },
+    photoFireworks: {
+      hasPhotos: true,
+      start(...args) { startArgs = args; return true; },
+    },
     treeParticles: { prepareCountdown: () => prepared++ },
     setMode(mode) { this.mode = mode; modes.push(mode); this.cancelCountdown(); },
   });
   assert.equal(experience.startPhotoFireworks(), true);
+  assert.deepEqual(startArgs, [['portrait'], false, true]);
   assert.equal(experience.fireworkCountdown, true);
   experience._advanceCountdown(0.8, false);
   assert.equal(prepared, 0);

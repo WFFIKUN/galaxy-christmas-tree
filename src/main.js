@@ -57,6 +57,9 @@ async function start() {
   }
   let controls = null;
   let landscape;
+  const syncPlayback = () => landscape?.setPlaying(
+    !experience.introCompleted || Boolean(controls?.openingPlaying) || experience.photoFireworks.playing
+  );
 
   const photoStore = sharedTree ? null : new PhotoStore();
 
@@ -66,21 +69,20 @@ async function start() {
     onIntroStart: () => {
       document.body.classList.add('intro-pending');
       controls?.cancelIntroPoetry();
-      landscape?.hideControls();
+      syncPlayback();
     },
     onIntroReveal: () => document.body.classList.remove('intro-pending'),
     onIntroComplete: () => {
-      controls?.playIntroPoetry(() => landscape?.revealControls());
+      controls?.playIntroPoetry();
+      syncPlayback();
       handController.schedulePreload();
     },
     onFocusChange: () => controls?.syncModeUI(),
     onReticleUpdate: (st) => controls?.updateReticle(st),
-    onCanvasTap: () => landscape?.revealControls(),
-    onPhotoFireworksChange: (playing, failed, completed) => {
+    onCanvasTap: () => landscape?.toggleControls(),
+    onPhotoFireworksChange: (playing, failed) => {
       controls?.syncPhotoFireworksUI(playing, failed);
-      if (playing) landscape?.hideControls();
-      else if (completed) landscape?.finishPlayback();
-      else landscape?.revealControls();
+      syncPlayback();
     },
     playFireworksWithoutPhotos: (complete) => controls.playFireworksWithoutPhotos(complete),
   });
@@ -90,7 +92,9 @@ async function start() {
     previewCanvas: document.getElementById('webcam-canvas'),
     onStateChange: (st) => controls?.handleCamState(st),
     onGestureLabel: (text, active) => controls?.handleGestureLabel(text, active),
+    onFireworksGesture: () => controls?.startFireworks(),
     onModeCommand: (mode) => {
+      if (experience.photoFireworks.playing) return;
       if (mode === 'SCATTER' && experience.mode === 'FOCUS') return;
       if (experience.mode !== mode) {
         experience.setMode(mode);
@@ -112,13 +116,14 @@ async function start() {
     },
   });
 
-  controls = new Controls({ experience, handController, photoStore, sharedTree });
+  controls = new Controls({ experience, handController, photoStore, sharedTree, onOpeningPlaybackChange: syncPlayback });
   landscape = setupMobileLandscape(
     document.getElementById('btn-landscape'),
     document.getElementById('btn-toolbar-landscape'),
     experience.mobile,
     () => controls.setToolbarHidden(true)
   );
+  syncPlayback();
   controls.updateStatus({
     count: experience.treeParticles.particleCount,
     mode: experience.mode,

@@ -310,3 +310,51 @@ test('pinch closures freeze the aim before contact and fire once until the finge
   hand._processLandmarks(landmarks(0.29, 0.24), 800);
   assert.equal(grabbed.length, 2);
 });
+
+test('a steady 3, 2, 1 gesture triggers fireworks once and resets on timeout or lost tracking', () => {
+  globalThis.window = { matchMedia: () => ({ matches: false }), innerWidth: 390, innerHeight: 844 };
+  let shows = 0;
+  const modes = [];
+  const hand = new HandController({
+    onFireworksGesture: () => shows++,
+    onModeCommand: mode => modes.push(mode),
+  });
+  const pose = (count, at) => {
+    const points = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.55 }));
+    points[0].y = 0.65;
+    points[9].y = 0.50;
+    points[4].x = 0.34;
+    for (const [index, tip] of [8, 12, 16, 20].entries()) {
+      const x = 0.44 + 0.06 * index;
+      points[tip - 2] = { x, y: 0.44 };
+      points[tip] = { x, y: index < count ? 0.30 : 0.55 };
+    }
+    hand._processLandmarks(points, at);
+    hand._processLandmarks(points, at + 160);
+    hand._processLandmarks(points, at + 320);
+  };
+
+  pose(3, 100);
+  pose(1, 500);
+  pose(3, 1000);
+  pose(2, 3800);
+  pose(1, 4200);
+  pose(3, 4700);
+  pose(2, 5100);
+  hand._processLandmarks(null, 5500);
+  pose(1, 5600);
+  assert.equal(shows, 0);
+
+  pose(3, 6100);
+  pose(2, 6500);
+  pose(1, 6900);
+  pose(1, 7300);
+  assert.equal(shows, 1);
+  assert.ok(!modes.includes('SCATTER'));
+  pose(3, 7800);
+  pose(2, 8200);
+  pose(1, 8600);
+  assert.equal(shows, 2);
+  pose(4, 9000);
+  assert.ok(modes.includes('SCATTER'));
+});

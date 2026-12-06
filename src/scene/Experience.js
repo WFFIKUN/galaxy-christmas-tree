@@ -216,7 +216,7 @@ export class Experience {
       } else if (!playing && this.fireworkCountdown) {
         this.cancelCountdown();
       }
-      this.onPhotoFireworksChange(playing, failed, Boolean(completion));
+      this.onPhotoFireworksChange(playing, failed);
     }, undefined, this.playFireworksWithoutPhotos);
 
     this.scene.add(this.treeParticles.group);
@@ -375,7 +375,8 @@ export class Experience {
   startPhotoFireworks() {
     const photos = this.photoWall.items.map((item) => item.dataUrl).filter(Boolean);
     this.setMode('TREE');
-    this.fireworkCountdown = this.photoFireworks.start(photos, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.fireworkCountdown = this.photoFireworks.start(photos, reducedMotion, this.mobile);
     return this.fireworkCountdown;
   }
 
