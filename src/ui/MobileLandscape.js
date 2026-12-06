@@ -25,7 +25,7 @@ export function setupMobileLandscape(button, toolbarButton, mobile, hideToolbar 
   const setPlaying = (nextPlaying) => {
     if (playing === nextPlaying) return;
     playing = nextPlaying;
-    controlsHidden = false;
+    controlsHidden = playing;
     if (!playing) {
       window.clearTimeout(timer);
       entryPosition = null;

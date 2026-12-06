@@ -9,6 +9,8 @@ test('the landscape entry moves to the corner after four seconds and stays usabl
   assert.equal(toolbarButton.hidden, true);
   const controls = setupMobileLandscape(button, toolbarButton, true);
   controls.setPlaying(true);
+  assert.equal(button.hidden, true);
+  controls.toggleControls();
   assert.equal(button.hidden, false);
   assert.ok(button.classList.contains('landscape-toggle-intro'));
   t.mock.timers.tick(3999);
@@ -26,7 +28,9 @@ test('taps toggle the controls during playback in both orientations and playback
   const hideToolbar = t.mock.fn();
   const landscape = setupMobileLandscape(button, toolbarButton, true, hideToolbar);
   landscape.setPlaying(true);
-  for (const isHidden of [true, false, true, false]) {
+  assert.equal(button.hidden, true);
+  assert.equal(classes.has('playback-controls-hidden'), true);
+  for (const isHidden of [false, true, false]) {
     landscape.toggleControls();
     assert.equal(button.hidden, isHidden);
     assert.equal(classes.has('playback-controls-hidden'), isHidden);
@@ -68,6 +72,14 @@ test('taps toggle the controls during playback in both orientations and playback
   assert.equal(toolbarButton.textContent, '横屏');
   toolbarButton.dispatchEvent(new Event('click'));
   assert.ok(classes.has('landscape-rotated'));
+
+  landscape.setPlaying(true);
+  assert.equal(button.hidden, true);
+  assert.equal(classes.has('playback-controls-hidden'), true);
+  landscape.toggleControls();
+  assert.equal(button.hidden, false);
+  landscape.setPlaying(true);
+  assert.equal(button.hidden, false);
 });
 
 test('a show finished in portrait moves the entry to settings even before the prompt timer ends', (t) => {
