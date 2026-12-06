@@ -108,17 +108,17 @@ body.landscape-rotated #scene {
   top: calc(15 * var(--view-h));
   margin: 0;
   z-index: 3;
-  font-family: "Snell Roundhand", "Apple Chancery", "URW Chancery L", "Brush Script MT", "Segoe Script", cursive;
-  font-style: italic;
-  font-weight: 500;
-  font-size: clamp(26px, calc(3.6 * var(--view-w)), 56px);
-  line-height: 1.15;
+  font-family: "Great Vibes", "Snell Roundhand", "Apple Chancery", "URW Chancery L", "Brush Script MT", "Segoe Script", "Long Cang", "STKaiti", "Kaiti SC", "KaiTi", cursive;
+  font-style: normal;
+  font-weight: 400;
+  font-size: clamp(30px, calc(4 * var(--view-w)), 60px);
+  line-height: 1.25;
   letter-spacing: 0.025em;
   color: var(--greeting-color);
   text-shadow: var(--greeting-shadow);
   cursor: text;
   user-select: none;
-  padding: 4px 10px;
+  padding: 6px 14px;
   border-radius: 10px;
   border: 1px solid transparent;
   transition: border-color 0.25s ease, background 0.25s ease, color 0.45s ease, text-shadow 0.45s ease;
@@ -683,7 +683,7 @@ select:focus-visible,
     max-width: calc(92 * var(--view-w));
     margin: 0 auto;
     text-align: center;
-    font-size: clamp(24px, calc(7 * var(--view-w)), 36px);
+    font-size: clamp(30px, calc(8.4 * var(--view-w)), 44px);
   }
 
   .hint {
