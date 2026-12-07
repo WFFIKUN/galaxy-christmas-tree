@@ -72,7 +72,7 @@ async function start() {
       controls?.cancelIntroPoetry();
       syncPlayback();
     },
-    onIntroReveal: () => document.body.classList.remove('intro-pending');
+    onIntroReveal: () => document.body.classList.remove('intro-pending'),
     onIntroComplete: () => {
       controls?.playIntroPoetry();
       syncPlayback();
