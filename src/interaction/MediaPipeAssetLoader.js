@@ -4,6 +4,11 @@ export const CACHE_NAME = 'galaxy-tree-mediapipe-v0.10.35';
 export const WASM_BASE_URL = './mediapipe/wasm';
 export const MODEL_URL = './mediapipe/hand_landmarker.task';
 
+// 本地文件加载失败时的备用地址（jsDelivr / Google 官方模型库）。
+export const WASM_CDN_BASE_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm';
+export const MODEL_CDN_URL =
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
 export const EXPECTED_BYTES = {
   'vision_wasm_internal.js': 322_044,
   'vision_wasm_internal.wasm': 11_153_617,
@@ -80,34 +85,41 @@ async function readResponseBytes(response, { expectedBytes = 0, onChunk } = {}) 
   return combined;
 }
 
-async function fetchAsset(url, { fetchFn, timeoutMs = 25_000, expectedBytes = 0, minBytes = 1, onChunk }) {
-  if (typeof fetchFn !== 'function') {
-    throw new Error('当前环境不支持网络请求');
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Request timeout')), timeoutMs);
+async function fetchAsset(url, { fetchFn, timeoutMs = 120_000, expectedBytes = 0, minBytes = 1, onChunk, fallbackUrl = null }) {
+  const attempt = async (targetUrl) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('Request timeout')), timeoutMs);
+
+    try {
+      const response = await fetchFn(targetUrl, { signal: controller.signal });
+      const contentType = (response?.headers?.get?.('content-type') || '').toLowerCase();
+      if (!response?.ok || contentType.includes('text/html')) {
+        response?.body?.cancel?.().catch?.(() => {});
+        throw new Error(`无效资源响应 (${response?.status || 0}): ${targetUrl}`);
+      }
+      const bytes = await readResponseBytes(response, { expectedBytes, onChunk });
+      if (bytes.byteLength < minBytes) {
+        throw new Error(`模型文件大小异常 (${bytes.byteLength})`);
+      }
+      return bytes;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   try {
-    const response = await fetchFn(url, { signal: controller.signal });
-    const contentType = (response?.headers?.get?.('content-type') || '').toLowerCase();
-    if (!response?.ok || contentType.includes('text/html')) {
-      response?.body?.cancel?.().catch?.(() => {});
-      throw new Error(`无效资源响应 (${response?.status || 0}): ${url}`);
-    }
-    const bytes = await readResponseBytes(response, { expectedBytes, onChunk });
-    if (bytes.byteLength < minBytes) {
-      throw new Error(`模型文件大小异常 (${bytes.byteLength})`);
-    }
-    return bytes;
-  } finally {
-    clearTimeout(timer);
+    return await attempt(url);
+  } catch (err) {
+    if (!fallbackUrl || fallbackUrl === url) throw err;
+    // 本地加载失败时换备用 CDN 再试一次，慢速网络下也更容易成功。
+    return await attempt(fallbackUrl);
   }
 }
 
 export function createMediaPipeAssetLoader({
   fetchFn = globalThis.fetch?.bind(globalThis),
   cacheStorage = globalThis.caches,
-  timeoutMs = 25_000,
+  timeoutMs = 120_000,
 } = {}) {
   const memory = new Map();
   const inflight = new Map();
@@ -120,6 +132,7 @@ export function createMediaPipeAssetLoader({
     minBytes = 1,
     contentType = 'application/octet-stream',
     onProgress,
+    fallbackUrl = null,
   }) {
     if (memory.has(cacheKey)) {
       const cachedBytes = memory.get(cacheKey);
@@ -176,6 +189,7 @@ export function createMediaPipeAssetLoader({
         expectedBytes,
         minBytes,
         onChunk: notify,
+        fallbackUrl,
       });
 
       memory.set(cacheKey, bytes);
@@ -253,6 +267,7 @@ export function createMediaPipeAssetLoader({
         loadAsset({
           cacheKey: loaderFile,
           url: `${WASM_BASE_URL}/${loaderFile}`,
+          fallbackUrl: `${WASM_CDN_BASE_URL}/${loaderFile}`,
           expectedBytes: slots[0].total,
           minBytes: MIN_BYTES.loader,
           contentType: 'application/javascript',
@@ -264,6 +279,7 @@ export function createMediaPipeAssetLoader({
         loadAsset({
           cacheKey: wasmFile,
           url: `${WASM_BASE_URL}/${wasmFile}`,
+          fallbackUrl: `${WASM_CDN_BASE_URL}/${wasmFile}`,
           expectedBytes: slots[1].total,
           minBytes: MIN_BYTES.wasm,
           contentType: 'application/wasm',
@@ -275,6 +291,7 @@ export function createMediaPipeAssetLoader({
         loadAsset({
           cacheKey: 'hand_landmarker.task',
           url: MODEL_URL,
+          fallbackUrl: MODEL_CDN_URL,
           expectedBytes: slots[2].total,
           minBytes: MIN_BYTES.model,
           contentType: 'application/octet-stream',
