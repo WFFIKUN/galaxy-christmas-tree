@@ -5,6 +5,7 @@ import { Controls } from './ui/Controls.js';
 import { setupMobileLandscape } from './ui/MobileLandscape.js';
 import { PhotoStore } from './storage/PhotoStore.js';
 import { readTreeShare, treeShareUrl } from './storage/TreeShare.js';
+import { setupMusicPlayer } from './ui/MusicPlayer.js';
 
 const canvas = document.getElementById('scene');
 const errorOverlay = document.getElementById('webgl-error');
@@ -71,7 +72,7 @@ async function start() {
       controls?.cancelIntroPoetry();
       syncPlayback();
     },
-    onIntroReveal: () => document.body.classList.remove('intro-pending'),
+    onIntroReveal: () => document.body.classList.remove('intro-pending');
     onIntroComplete: () => {
       controls?.playIntroPoetry();
       syncPlayback();
@@ -130,6 +131,9 @@ async function start() {
     theme: experience.targetTheme.name,
   });
 }
+
+// 点歌台（圣诞歌 / 生日快乐），与 3D 场景解耦，分享只读模式下也可用
+setupMusicPlayer();
 
 start().catch((err) => {
   console.error(err);
