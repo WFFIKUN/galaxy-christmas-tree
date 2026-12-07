@@ -213,8 +213,12 @@ export class HandController {
         return await HandLandmarker.createFromOptions(vision, makeOpts('CPU'));
       }
     } finally {
-      URL.revokeObjectURL(loaderUrl);
-      URL.revokeObjectURL(wasmUrl);
+      // 不要立即回收 blob URL：Wasm 引擎可能在首次识别时才真正实例化，
+      // 立即回收会导致模型在部分浏览器上加载失败。60 秒后再回收。
+      setTimeout(() => {
+        URL.revokeObjectURL(loaderUrl);
+        URL.revokeObjectURL(wasmUrl);
+      }, 60_000);
     }
   }
 
@@ -229,7 +233,10 @@ export class HandController {
     if (name === 'NotReadableError') {
       return '摄像头正被其他程序占用，请关闭占用后重试。';
     }
-    return err?.message || '无法启动手势识别，请检查网络或浏览器权限。';
+    // 把原始报错也带上，方便定位是网络超时、文件损坏还是引擎初始化失败。
+    return err?.message
+      ? `模型加载失败：${err.message}`
+      : '无法启动手势识别，请检查网络或浏览器权限。';
   }
 
   _emitLabel(text, detected) {
