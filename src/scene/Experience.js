@@ -132,8 +132,6 @@ export class Experience {
     this.introStarBurstDone = false;
     this.introUiRevealed = false;
     this.introCompleted = false;
-    // 开场蝴蝶动画期间暂停圣诞树的螺旋生长，等蝴蝶开场结束再开始
-    this.introPaused = false;
 
     const baseDist = this._defaultDistance();
     this.yaw = -Math.PI * 0.85;
@@ -505,24 +503,7 @@ export class Experience {
     this.setMode('TREE');
   }
 
-  // 蝴蝶开场：暂停圣诞树生长；开场结束（或跳过）时调用，开始生长动画
-  holdTreeIntro() {
-    this.introPaused = true;
-  }
-
-  beginTreeIntro() {
-    if (!this.introPaused && this.introProgress > 0) return;
-    this.introPaused = false;
-    this.introElapsed = 0;
-    this.introProgress = 0;
-    this.introStarBurstDone = false;
-    this.introUiRevealed = false;
-    this.introCompleted = false;
-    this.onIntroStart();
-  }
-
   replayIntro() {
-    this.introPaused = false;
     this.focusedPhotoId = null;
     this.setMode('TREE');
     this.introElapsed = 0;
@@ -1004,8 +985,8 @@ export class Experience {
       this.elapsed += dt;
       if (this.elapsed >= this.photoReleaseAt) this.exitFocus();
 
-      // 开场生长动画推进（蝴蝶开场期间暂停，等开场结束再开始）
-      if (this.introProgress < 1 && !this.introPaused) {
+      // 开场生长动画推进
+      if (this.introProgress < 1) {
         this.introElapsed += dt;
         this.introProgress = Math.min(1, this.introElapsed / this.introDuration);
 
