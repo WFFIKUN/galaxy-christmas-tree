@@ -4,8 +4,8 @@ import { HandController } from './interaction/HandController.js';
 import { Controls } from './ui/Controls.js';
 import { setupMobileLandscape } from './ui/MobileLandscape.js';
 import { PhotoStore } from './storage/PhotoStore.js';
+import { AudioStore } from './storage/AudioStore.js';
 import { readTreeShare, treeShareUrl } from './storage/TreeShare.js';
-import { setupMusicPlayer } from './ui/MusicPlayer.js';
 
 const canvas = document.getElementById('scene');
 const errorOverlay = document.getElementById('webgl-error');
@@ -63,6 +63,7 @@ async function start() {
   );
 
   const photoStore = sharedTree ? null : new PhotoStore();
+  const audioStore = sharedTree ? null : new AudioStore();
 
   const experience = new Experience(canvas, {
     onStatus: (info) => controls?.updateStatus(info),
@@ -117,7 +118,7 @@ async function start() {
     },
   });
 
-  controls = new Controls({ experience, handController, photoStore, sharedTree, onOpeningPlaybackChange: syncPlayback });
+  controls = new Controls({ experience, handController, photoStore, audioStore, sharedTree, onOpeningPlaybackChange: syncPlayback });
   landscape = setupMobileLandscape(
     document.getElementById('btn-landscape'),
     document.getElementById('btn-toolbar-landscape'),
@@ -132,9 +133,8 @@ async function start() {
   });
 }
 
-// 点歌台（圣诞歌 / 生日快乐），与 3D 场景解耦，分享只读模式下也可用
-setupMusicPlayer();
-
+// 背景音乐由设置面板里的「音乐设置」管理（见 Controls.js），
+// 左下角点歌台已删除，不再这里初始化。
 start().catch((err) => {
   console.error(err);
   showFatalError(err?.message || '初始化 WebGL 渲染环境失败，请检查浏览器硬件加速设置。');

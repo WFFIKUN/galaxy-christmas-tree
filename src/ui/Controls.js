@@ -1,5 +1,7 @@
 import { THEMES, THEME_ORDER } from '../config/themes.js';
 import { normalizeImageFile } from '../storage/PhotoStore.js';
+import { MAX_MUSIC_TRACKS, formatAudioDuration, readAudioDuration } from '../storage/AudioStore.js';
+import { MusicPlayer } from './MusicPlayer.js';
 import { MAX_SHARE_PHOTOS, treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
 import { BlessingFinale } from './BlessingFinale.js';
@@ -26,13 +28,20 @@ const DEFAULT_BLESSING = {
 };
 
 export class Controls {
-  constructor({ experience, handController, photoStore, sharedTree, onOpeningPlaybackChange }) {
+  constructor({ experience, handController, photoStore, audioStore, sharedTree, onOpeningPlaybackChange }) {
     this.experience = experience;
     this.handController = handController;
     this.photoStore = photoStore;
+    this.audioStore = audioStore;
     this.shared = Boolean(sharedTree);
     this.openingPlaying = false;
     this.onOpeningPlaybackChange = onOpeningPlaybackChange;
+
+    // 背景音乐：纯播放引擎（无左下角 UI），由设置面板里的「音乐设置」管理
+    this.musicItems = [];
+    this.musicPlayer = new MusicPlayer({
+      onStateChange: () => this.refreshMusicUI(),
+    });
 
     this.greetingEl = document.getElementById('greeting');
     this.btnRotate = document.getElementById('btn-rotate');
@@ -60,6 +69,17 @@ export class Controls {
     this.btnPhotoUpload = document.getElementById('btn-photo-upload');
     this.btnPhotoClear = document.getElementById('btn-photo-clear');
     this.photoGrid = document.getElementById('photo-grid');
+
+    this.btnMusic = document.getElementById('btn-music');
+    this.musicBadge = document.getElementById('music-badge');
+    this.audioInput = document.getElementById('audio-input');
+    this.musicModal = document.getElementById('music-modal');
+    this.musicModalTitle = document.getElementById('music-modal-title');
+    this.musicModalStatus = document.getElementById('music-modal-status');
+    this.btnMusicClose = document.getElementById('btn-music-close');
+    this.btnMusicUpload = document.getElementById('btn-music-upload');
+    this.btnMusicToggle = document.getElementById('btn-music-toggle');
+    this.musicList = document.getElementById('music-list');
 
     this.camHud = document.getElementById('cam-hud');
     this.handReticle = document.getElementById('hand-reticle');
@@ -118,6 +138,7 @@ export class Controls {
       this.experience.setTheme(sharedTree.themeId);
       this.applyThemeUI(this.experience.themeId);
       this.btnBlessing.classList.add('hidden');
+      this.btnMusic.classList.add('hidden');
       this.greetingEl.removeAttribute('title');
       this.greetingEl.removeAttribute('aria-label');
       this.poetryLetter.removeAttribute('title');
@@ -131,6 +152,7 @@ export class Controls {
       this.refreshPhotoUI();
     } else {
       this.storedPhotosReady = this._loadStoredPhotos();
+      this.storedMusicReady = this._loadStoredMusic();
       new TreeShareDialog(() => ({
         greeting: this.savedGreeting,
         blessing: this.blessing,
@@ -614,6 +636,131 @@ export class Controls {
     this.photoModal.classList.remove('hidden');
   }
 
+  // —— 背景音乐设置（与照片管理同款交互：上传 / 列表 / 删除 / 计数） ——
+
+  async _loadStoredMusic() {
+    if (!this.audioStore) return;
+    await this.audioStore.init();
+    this.musicItems = await this.audioStore.getAll();
+    this._syncMusicPlayer();
+    this.refreshMusicUI();
+    this.musicPlayer.tryAutoplay();
+  }
+
+  _syncMusicPlayer() {
+    this.musicPlayer.setTracks(this.musicItems);
+  }
+
+  _setMusicModalStatus(message) {
+    if (!this.musicModalStatus) return;
+    this.musicModalStatus.textContent = message || '';
+    this.musicModalStatus.classList.toggle('hidden', !message);
+  }
+
+  refreshMusicUI() {
+    const items = this.musicItems;
+    const count = items.length;
+    const playing = this.musicPlayer?.playing ?? false;
+    const currentId = this.musicPlayer?.currentId ?? null;
+
+    this.musicBadge.textContent = String(count);
+    this.musicBadge.classList.toggle('hidden', count === 0);
+
+    if (this.musicModalTitle) {
+      this.musicModalTitle.textContent = `音乐设置（${count} / ${MAX_MUSIC_TRACKS}）`;
+    }
+    if (this.btnMusicUpload) {
+      this.btnMusicUpload.disabled = count >= MAX_MUSIC_TRACKS;
+    }
+    if (this.btnMusicToggle) {
+      this.btnMusicToggle.disabled = count === 0;
+      this.btnMusicToggle.textContent = playing ? '❚❚ 暂停' : '▶ 播放';
+    }
+    if (count >= MAX_MUSIC_TRACKS && !this.musicModalStatus?.textContent) {
+      this._setMusicModalStatus(
+        `最多上传 ${MAX_MUSIC_TRACKS} 个音频，如需更换请先删除已有音频。`
+      );
+    } else if (
+      count < MAX_MUSIC_TRACKS &&
+      this.musicModalStatus?.textContent?.includes('如需更换请先删除')
+    ) {
+      this._setMusicModalStatus('');
+    }
+
+    if (!this.musicList) return;
+    this.musicList.innerHTML = '';
+    if (!count) {
+      const empty = document.createElement('div');
+      empty.className = 'music-empty';
+      empty.textContent = '暂无背景音乐，点击「上传音频」添加，最多 2 个。';
+      this.musicList.appendChild(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = 'music-track';
+      const isCurrent = item.id === currentId;
+      row.classList.toggle('playing', playing && isCurrent);
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'music-track-play';
+      playBtn.textContent = playing && isCurrent ? '❚❚' : '▶';
+      playBtn.title = playing && isCurrent ? '暂停' : '播放这首';
+      playBtn.setAttribute('aria-label', playing && isCurrent ? '暂停' : `播放 ${item.name}`);
+      playBtn.addEventListener('click', () => {
+        if (playing && isCurrent) {
+          this.musicPlayer.pause();
+        } else {
+          const idx = this.musicItems.findIndex((a) => a.id === item.id);
+          this.musicPlayer.play(idx);
+        }
+        this.refreshMusicUI();
+      });
+
+      const info = document.createElement('div');
+      info.className = 'music-track-info';
+      const name = document.createElement('div');
+      name.className = 'music-track-name';
+      name.textContent = item.name;
+      name.title = item.name;
+      const meta = document.createElement('div');
+      meta.className = 'music-track-meta';
+      const duration = formatAudioDuration(item.duration);
+      const size = item.size ? `${(item.size / 1024 / 1024).toFixed(1)} MB` : '';
+      meta.textContent = [duration, size].filter(Boolean).join(' · ') || '音频';
+      info.append(name, meta);
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'music-track-del';
+      del.textContent = '×';
+      del.title = '删除音频';
+      del.setAttribute('aria-label', `删除 ${item.name}`);
+      del.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await this.audioStore?.remove(item.id);
+        this.musicItems = this.musicItems.filter((a) => a.id !== item.id);
+        this.musicPlayer.removeTrack(item.id);
+        this.refreshMusicUI();
+      });
+
+      row.append(playBtn, info, del);
+      this.musicList.appendChild(row);
+    }
+  }
+
+  openMusicModal() {
+    this._setMusicModalStatus('');
+    this.refreshMusicUI();
+    this.musicModal.classList.remove('hidden');
+  }
+
+  closeMusicModal() {
+    this.musicModal.classList.add('hidden');
+  }
+
   closePhotoModal() {
     this.photoModal.classList.add('hidden');
   }
@@ -818,6 +965,68 @@ export class Controls {
     });
 
     this.btnPhotos?.addEventListener('click', () => this.openPhotoModal());
+    this.btnMusic?.addEventListener('click', () => this.openMusicModal());
+    this.btnMusicClose?.addEventListener('click', () => this.closeMusicModal());
+    this.musicModal?.addEventListener('click', (e) => {
+      if (e.target === this.musicModal) this.closeMusicModal();
+    });
+    this.btnMusicToggle?.addEventListener('click', () => {
+      this.musicPlayer.toggle();
+      this.refreshMusicUI();
+    });
+    this.btnMusicUpload?.addEventListener('click', () => this.audioInput.click());
+    this.audioInput?.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length) return;
+      const remaining = Math.max(0, MAX_MUSIC_TRACKS - this.musicItems.length);
+      if (remaining <= 0) {
+        this._setMusicModalStatus(
+          `最多上传 ${MAX_MUSIC_TRACKS} 个音频，请先删除已有音频后再上传。`
+        );
+        this.refreshMusicUI();
+        return;
+      }
+      const accepted = files.slice(0, remaining);
+      const skipped = files.length - accepted.length;
+      let added = 0;
+      for (const file of accepted) {
+        if (this.musicItems.length >= MAX_MUSIC_TRACKS) break;
+        try {
+          const duration = await readAudioDuration(file);
+          const item = {
+            id: `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: file.name,
+            type: file.type || '',
+            size: file.size,
+            duration,
+            blob: file,
+          };
+          await this.audioStore?.add(item);
+          this.musicItems.push(item);
+          added++;
+        } catch (err) {
+          console.warn('Upload audio skipped:', err);
+        }
+      }
+      if (skipped > 0) {
+        this._setMusicModalStatus(
+          `最多上传 ${MAX_MUSIC_TRACKS} 个音频，已添加前 ${added} 个（超出 ${skipped} 个未导入）。`
+        );
+      } else {
+        this._setMusicModalStatus('');
+      }
+      this._syncMusicPlayer();
+      this.refreshMusicUI();
+      // 刚传完第一首时如果还没在播，立即开始播
+      if (added > 0 && !this.musicPlayer.playing) {
+        this.musicPlayer.tryAutoplay();
+      }
+    });
+    // 切回页面时，若音乐被浏览器挂起且用户没手动暂停，尝试恢复播放
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.musicPlayer?.resume();
+    });
     this.btnBlessing?.addEventListener('click', () => this.openBlessingModal());
     this.poetryLetter?.addEventListener('click', () => this.openBlessingModal());
     this.btnBlessingClose?.addEventListener('click', () => this.closeBlessingModal());
@@ -938,6 +1147,10 @@ export class Controls {
         }
         if (!this.photoModal.classList.contains('hidden')) {
           this.closePhotoModal();
+          return;
+        }
+        if (this.musicModal && !this.musicModal.classList.contains('hidden')) {
+          this.closeMusicModal();
           return;
         }
         if (this.experience.photoFireworks.playing) {

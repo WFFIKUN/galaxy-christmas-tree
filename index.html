@@ -54,6 +54,10 @@
       <span>照片</span>
       <span id="photo-badge" class="photo-badge hidden">0</span>
     </button>
+    <button id="btn-music" class="tool-btn" title="管理背景音乐" aria-label="管理背景音乐">
+      <span>音乐</span>
+      <span id="music-badge" class="photo-badge hidden">0</span>
+    </button>
     <button id="btn-blessing" class="tool-btn" title="编辑开场结束后的祝福文字" aria-label="编辑祝福文字">祝福</button>
     <a id="make-own-tree" class="tool-btn hidden">制作我的圣诞树</a>
 
@@ -131,6 +135,23 @@
   </aside>
 
   <input id="photo-input" type="file" accept="image/*" multiple class="hidden" />
+  <input id="audio-input" type="file" accept="audio/*" multiple class="hidden" />
+
+  <div id="music-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="music-modal-title">
+    <div class="photo-modal-card">
+      <div class="photo-modal-header">
+        <strong id="music-modal-title">音乐设置</strong>
+        <button id="btn-music-close" class="cam-close" aria-label="关闭音乐设置">×</button>
+      </div>
+      <div id="music-edit-actions" class="photo-modal-actions">
+        <button id="btn-music-upload" class="tool-btn active">上传音频</button>
+        <button id="btn-music-toggle" class="tool-btn">▶ 播放</button>
+      </div>
+      <p id="music-modal-status" class="photo-modal-tip hidden" role="status"></p>
+      <div id="music-list" class="music-list"></div>
+      <p class="photo-modal-tip">最多上传 2 个音频，两首按顺序循环播放；只有 1 个时单曲循环。打开页面后自动播放，浏览器拦截时点一下页面就开始播。</p>
+    </div>
+  </div>
 
   <div id="photo-modal" class="photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title">
     <div class="photo-modal-card">
