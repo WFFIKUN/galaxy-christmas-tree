@@ -1,13 +1,14 @@
 // MusicPlayer.js
-// 纯 Web Audio 合成的点歌台：圣诞歌《Jingle Bells》+《生日快乐歌》
-// 不依赖任何外部音频/字体文件，与现有 3D 场景完全解耦。
+// 点歌台：优先播放用户提供的两首 mp3（public/music/song1.mp3 / song2.mp3），
+// 打开页面即尝试自动轮播；mp3 未上传/加载失败时，自动回退到原来的
+// Web Audio 合成旋律（圣诞歌《Jingle Bells》+《生日快乐歌》），不白屏、不弹窗。
 
 const NOTE_FREQ = {
   C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88,
   C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.0,
 };
 
-// [音名, 拍数]，null 表示休止
+// [音名, 拍数]，null 表示休止（合成回退用）
 const SONGS = {
   xmas: {
     label: '圣诞歌',
@@ -38,6 +39,13 @@ const SONGS = {
     ],
   },
 };
+
+// mp3 曲目：与点歌台按钮一一对应，播完自动切到下一首，无限轮播。
+// 每首 mp3 加载失败时回退到 synth 字段对应的合成旋律。
+const MP3_TRACKS = [
+  { id: 'music1', label: '音乐 1', emoji: '🎵', url: `${import.meta.env.BASE_URL}music/song1.mp3`, synth: 'xmas' },
+  { id: 'music2', label: '音乐 2', emoji: '🎵', url: `${import.meta.env.BASE_URL}music/song2.mp3`, synth: 'birthday' },
+];
 
 const STYLE = `
 .xm-widget{position:fixed;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));z-index:6;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;user-select:none}
@@ -70,9 +78,23 @@ class MusicPlayer {
     this.timer = null;
     this.noteIndex = 0;
     this.nextTime = 0;
-    this.current = null; // 'xmas' | 'birthday'
+    this.current = null; // 'music1' | 'music2'（mp3 曲目 id；合成回退时同样用它做 UI 高亮）
+    this.synthId = null; // 当前合成回退对应的 SONGS id
+    this.mode = null; // 'mp3' | 'synth' | null
+    this.userStopped = false;
+    this._gestureBound = false;
+    this._trackToken = 0;
+
+    this.audio = new Audio();
+    this.audio.preload = 'auto';
+    this.audio.volume = 0.5;
+    this.audio.addEventListener('ended', () => this._onTrackEnded());
+    this.audio.addEventListener('error', () => this._onAudioError());
+
     this._inject();
     this._bind();
+    // 打开页面即尝试自动播放（音乐 1 → 音乐 2 轮播）
+    this._tryAutoplay();
   }
 
   _inject() {
@@ -85,12 +107,12 @@ class MusicPlayer {
     wrap.innerHTML = `
       <div class="xm-panel" id="xm-panel" role="group" aria-label="选择背景音乐">
         <div class="xm-title">点 歌 台</div>
-        <button class="xm-song" type="button" data-song="xmas">
-          <span>🎄</span><span>圣诞歌</span>
+        <button class="xm-song" type="button" data-song="music1">
+          <span>🎵</span><span>音乐 1</span>
           <span class="xm-eq" hidden><i></i><i></i><i></i></span>
         </button>
-        <button class="xm-song" type="button" data-song="birthday">
-          <span>🎂</span><span>生日快乐</span>
+        <button class="xm-song" type="button" data-song="music2">
+          <span>🎵</span><span>音乐 2</span>
           <span class="xm-eq" hidden><i></i><i></i><i></i></span>
         </button>
         <button class="xm-stop" type="button">⏹ 停止播放</button>
@@ -113,21 +135,141 @@ class MusicPlayer {
     this.songBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.song;
-        if (this.current === id && this.ctx) {
+        if (this.current === id && this.mode) {
           this.stop();
         } else {
+          this.userStopped = false;
           this.play(id);
         }
       });
     });
     this.stopBtn.addEventListener('click', () => this.stop());
 
-    // 移动端切后台后 AudioContext 可能被挂起，回到页面时尝试恢复
+    // 移动端切后台后音频可能被挂起，回到页面时尝试恢复
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && this.ctx?.state === 'suspended') {
+      if (document.hidden) return;
+      if (this.mode === 'synth' && this.ctx?.state === 'suspended') {
         this.ctx.resume().catch(() => {});
       }
+      if (this.mode === 'mp3' && this.current && this.audio.paused && !this.userStopped) {
+        this.audio.play().catch(() => {});
+      }
     });
+  }
+
+  // —— 自动播放：先直接尝试；被浏览器拦截时，等用户第一次交互后再开始 ——
+  _tryAutoplay() {
+    this.play('music1', { auto: true });
+  }
+
+  _waitForGesture() {
+    if (this._gestureBound) return;
+    this._gestureBound = true;
+    const kick = () => {
+      this._gestureBound = false;
+      if (!this.userStopped && !this.mode) {
+        this.play(this.current || 'music1');
+      }
+    };
+    for (const evt of ['pointerdown', 'touchstart', 'keydown']) {
+      document.addEventListener(evt, kick, { once: true, passive: true });
+    }
+  }
+
+  _track(id) {
+    return MP3_TRACKS.find((t) => t.id === id) || MP3_TRACKS[0];
+  }
+
+  _onTrackEnded() {
+    if (this.mode !== 'mp3' || !this.current || this.userStopped) return;
+    // 播完一首自动切下一首，无限轮播
+    const idx = MP3_TRACKS.findIndex((t) => t.id === this.current);
+    const next = MP3_TRACKS[(idx + 1) % MP3_TRACKS.length];
+    this.play(next.id);
+  }
+
+  _onAudioError() {
+    // mp3 加载失败（例如文件尚未上传到仓库）：静默回退到合成旋律
+    if (this.mode !== 'mp3' || !this.current) return;
+    if (!this.audio.src) return;
+    console.warn(`[music] mp3 加载失败，回退合成旋律：${this.current}`);
+    this._playSynth(this._track(this.current).synth, this.current);
+  }
+
+  play(id, { auto = false } = {}) {
+    const track = this._track(id);
+    const token = ++this._trackToken;
+    this.userStopped = false;
+    this.current = track.id;
+    this.mode = 'mp3';
+    this._clearTimer();
+    this._stopSynth();
+
+    this.audio.src = track.url;
+    this.audio.load();
+    const attempt = this.audio.play();
+    if (attempt && typeof attempt.catch === 'function') {
+      attempt.catch((err) => {
+        if (token !== this._trackToken) return; // 已被更新的播放请求取代
+        if (err?.name === 'NotAllowedError') {
+          // 浏览器禁自动播放：等用户第一次交互后再开始（不报错、不弹窗）
+          this.mode = null;
+          this._syncUI(false);
+          this._waitForGesture();
+        } else {
+          // 其他播放异常也回退合成旋律
+          console.warn('[music] mp3 播放失败，回退合成旋律：', err);
+          this._playSynth(track.synth, track.id);
+        }
+      });
+    }
+    this._syncUI(true);
+    return true;
+  }
+
+  stop() {
+    this.userStopped = true;
+    this._trackToken += 1;
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    this._clearTimer();
+    this._stopSynth();
+    this.current = null;
+    this.synthId = null;
+    this.mode = null;
+    this._syncUI(false);
+  }
+
+  // —— 合成旋律（回退通道，沿用原来的 Web Audio 实现） ——
+  _playSynth(synthId, uiId) {
+    if (!SONGS[synthId]) return;
+    try {
+      this._ensureContext();
+    } catch (err) {
+      console.warn(err);
+      return;
+    }
+    this.ctx.resume().catch(() => {});
+    this._clearTimer();
+    this.mode = 'synth';
+    this.synthId = synthId;
+    this.current = uiId || MP3_TRACKS.find((t) => t.synth === synthId)?.id || null;
+    this.noteIndex = 0;
+    this.nextTime = this.ctx.currentTime + 0.08;
+    this.timer = setInterval(this._scheduler, 60);
+    this._syncUI(true);
+  }
+
+  _stopSynth() {
+    this._clearTimer();
+    if (this.ctx) {
+      // 关闭并重建上下文，立即静音所有余音
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.master = null;
+    }
+    this.synthId = null;
   }
 
   _ensureContext() {
@@ -172,7 +314,7 @@ class MusicPlayer {
   }
 
   _scheduler = () => {
-    const song = SONGS[this.current];
+    const song = SONGS[this.synthId];
     if (!song || !this.ctx) return;
     const beat = 60 / song.bpm;
     while (this.nextTime < this.ctx.currentTime + 0.2) {
@@ -192,35 +334,6 @@ class MusicPlayer {
       }
     }
   };
-
-  play(id) {
-    if (!SONGS[id]) return;
-    try {
-      this._ensureContext();
-    } catch (err) {
-      console.warn(err);
-      return;
-    }
-    this.ctx.resume().catch(() => {});
-    this._clearTimer();
-    this.current = id;
-    this.noteIndex = 0;
-    this.nextTime = this.ctx.currentTime + 0.08;
-    this.timer = setInterval(this._scheduler, 60);
-    this._syncUI(true);
-  }
-
-  stop() {
-    this._clearTimer();
-    if (this.ctx) {
-      // 关闭并重建上下文，立即静音所有余音
-      this.ctx.close().catch(() => {});
-      this.ctx = null;
-      this.master = null;
-    }
-    this.current = null;
-    this._syncUI(false);
-  }
 
   _clearTimer() {
     if (this.timer) {
