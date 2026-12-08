@@ -7,7 +7,6 @@ import { ShootingStar } from './ShootingStar.js';
 import { PhotoWall } from './PhotoWall.js';
 import { PhotoFireworks } from './PhotoFireworks.js';
 import { GiftBoxes } from './GiftBoxes.js';
-import { AuroraBackdrop } from './AuroraBackdrop.js';
 import { TreeOrnaments } from './TreeOrnaments.js';
 import { canvasPoint, isLandscapeRotated } from '../ui/MobileLandscape.js';
 
@@ -228,11 +227,9 @@ export class Experience {
     this.scene.add(...this.shootingStars.map((star) => star.mesh));
     this.photoScene.add(this.treeParticles.starDepthPoints);
     this.photoScene.add(this.photoWall.group);
-    // 实体礼物盒 + 极光雪山背景 + 树体彩球灯带
+    // 实体礼物盒 + 树体彩球灯带（背景保持原版黑色星空，不加极光雪山）
     this.giftBoxes = new GiftBoxes();
-    this.auroraBackdrop = new AuroraBackdrop();
     this.treeOrnaments = new TreeOrnaments();
-    this.scene.add(this.auroraBackdrop.group);
     this.scene.add(this.giftBoxes.group);
     this.scene.add(this.treeOrnaments.group);
   }
@@ -419,7 +416,6 @@ export class Experience {
     // 实体装饰随树形/星云淡入淡出（不跟粒子一起飞）
     this.giftBoxes.update(this.scatterFactor);
     this.treeOrnaments.update(this.scatterFactor, this.introProgress);
-    this.auroraBackdrop.update(this.elapsed);
   }
 
   resolvePhotoAtNDC(ndcX, ndcY, padding = 0) {
@@ -1086,7 +1082,6 @@ export class Experience {
     this.treeParticles.dispose();
     this.ribbonMesh.dispose();
     this.giftBoxes.dispose();
-    this.auroraBackdrop.dispose();
     this.treeOrnaments.dispose();
     this.sparkBurst.dispose();
     for (const star of this.shootingStars) star.dispose();
