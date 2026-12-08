@@ -11,6 +11,9 @@ import {
   scanPercentAt,
   formatCoord,
   formatVec3,
+  flapAngleAt,
+  LATTICE_COLS,
+  LATTICE_ROWS,
 } from '../src/scene/ButterflyIntro.js';
 
 test('butterfly points: wing count close to target, body and red spot included', () => {
@@ -20,7 +23,7 @@ test('butterfly points: wing count close to target, body and red spot included',
   assert.equal(d.positions.length, d.count * 3);
   assert.equal(d.colors.length, d.count * 3);
   assert.equal(d.sizes.length, d.count);
-  assert.ok(Math.abs(d.wingSpan - 3.2) < 0.01);
+  assert.ok(Math.abs(d.wingSpan - 3.4) < 0.01);
   // 左右翅对称：正负 x 都有大量点
   let neg = 0;
   let pos = 0;
@@ -42,10 +45,34 @@ test('butterfly points: wing count close to target, body and red spot included',
   assert.ok(hasRed, 'red spot present');
 });
 
+test('butterfly points: main butterfly is lattice sampled, ~20000 points, 195x116 grid', () => {
+  const d = generateButterflyPoints({ count: 20000, seed: 2026 });
+  assert.equal(d.gridCols, LATTICE_COLS);
+  assert.equal(d.gridRows, LATTICE_ROWS);
+  assert.ok(d.wingCount >= 18000, `wingCount ${d.wingCount}`);
+  assert.ok(d.count >= 19000, `total ${d.count}`);
+  // 晶格感：x 坐标大量落在规则网格列上（去重后列数不超过网格列数 + 抖动容差）
+  const cols = new Set();
+  for (let i = 0; i < d.count; i++) {
+    cols.add(Math.round(d.positions[i * 3] / 0.0174));
+  }
+  assert.ok(cols.size <= LATTICE_COLS * 2 + 10, `distinct x buckets ${cols.size}`);
+});
+
+test('flapAngleAt: period about 2.8s, amplitude about 40 degrees', () => {
+  assert.ok(Math.abs(flapAngleAt(0)) < 1e-9);
+  assert.ok(Math.abs(flapAngleAt(0.7) - 0.7) < 0.01, `flap(0.7) ${flapAngleAt(0.7)}`);
+  assert.ok(Math.abs(flapAngleAt(1.4)) < 0.01);
+  assert.ok(Math.abs(flapAngleAt(2.8)) < 0.01);
+  let max = 0;
+  for (let i = 0; i <= 100; i++) max = Math.max(max, Math.abs(flapAngleAt(i * 0.028)));
+  assert.ok(max <= 0.71 && max >= 0.69, `max ${max}`);
+});
+
 test('butterfly points: mini butterflies are smaller and fewer', () => {
   const d = generateButterflyPoints({ count: 1800, scale: 0.3, seed: 3001 });
   assert.ok(d.wingCount >= 1600, `wingCount ${d.wingCount}`);
-  assert.ok(Math.abs(d.wingSpan - 0.96) < 0.02);
+  assert.ok(Math.abs(d.wingSpan - 1.02) < 0.02);
   let maxAbs = 0;
   for (let i = 0; i < d.count; i++) {
     maxAbs = Math.max(maxAbs, Math.abs(d.positions[i * 3]), Math.abs(d.positions[i * 3 + 1]));
@@ -59,7 +86,7 @@ test('butterfly points: deterministic for same seed', () => {
   assert.deepEqual(Array.from(a.positions), Array.from(b.positions));
 });
 
-test('phase machine: gift waits, then advances in order to done', () => {
+test('phase machine: gift waits, then advances in order to done (scan/flight need advance)', () => {
   const seen = [];
   const m = new IntroPhaseMachine({ onPhaseChange: (p) => seen.push(p) });
   assert.equal(m.phase, PHASES.GIFT);
@@ -67,23 +94,52 @@ test('phase machine: gift waits, then advances in order to done', () => {
   assert.equal(m.phase, PHASES.GIFT, 'gift waits for a click');
   m.openGift();
   assert.equal(m.phase, PHASES.OPENING);
-  const order = [PHASES.SCAN, PHASES.FLIGHT, PHASES.BURST, PHASES.CONVERGE, PHASES.FADE, PHASES.DONE];
+  m.update(PHASE_DURATIONS[PHASES.OPENING] + 0.05);
+  assert.equal(m.phase, PHASES.SCAN);
+  // 扫描无限等待：100 秒也不自动推进
+  m.update(100);
+  assert.equal(m.phase, PHASES.SCAN);
+  m.advance();
+  assert.equal(m.phase, PHASES.FLIGHT);
+  // 飞行无限等待：100 秒也不自动结束
+  m.update(100);
+  assert.equal(m.phase, PHASES.FLIGHT);
+  m.advance();
+  assert.equal(m.phase, PHASES.BURST);
+  const order = [PHASES.CONVERGE, PHASES.FADE, PHASES.DONE];
   for (const next of order) {
     const dur = PHASE_DURATIONS[m.phase];
     m.update(dur + 0.05);
     assert.equal(m.phase, next, `expected ${next}, got ${m.phase}`);
   }
   assert.ok(m.finished);
-  assert.deepEqual(seen, [PHASES.OPENING, ...order]);
+  assert.deepEqual(seen, [PHASES.OPENING, PHASES.SCAN, PHASES.FLIGHT, PHASES.BURST, ...order]);
+});
+
+test('phase machine: advance does nothing outside scan/flight', () => {
+  const m = new IntroPhaseMachine();
+  m.advance();
+  assert.equal(m.phase, PHASES.GIFT);
+  m.openGift();
+  m.advance();
+  assert.equal(m.phase, PHASES.OPENING);
 });
 
 test('phase machine: skip jumps straight to fade from any phase', () => {
+  const driveTo = (m, target) => {
+    m.openGift();
+    m.update(PHASE_DURATIONS[PHASES.OPENING] + 0.01);
+    if (target === PHASES.SCAN) return;
+    m.advance();
+    if (target === PHASES.FLIGHT) return;
+    m.advance();
+    if (target === PHASES.BURST) return;
+    m.update(PHASE_DURATIONS[PHASES.BURST] + 0.01);
+  };
   for (const start of [PHASES.GIFT, PHASES.SCAN, PHASES.FLIGHT, PHASES.BURST]) {
     const m = new IntroPhaseMachine();
-    if (start !== PHASES.GIFT) {
-      m.openGift();
-      while (m.phase !== start) m.update(PHASE_DURATIONS[m.phase] + 0.01);
-    }
+    if (start !== PHASES.GIFT) driveTo(m, start);
+    assert.equal(m.phase, start);
     m.skip();
     assert.equal(m.phase, PHASES.FADE);
     m.update(PHASE_DURATIONS[PHASES.FADE] + 0.01);
@@ -91,7 +147,7 @@ test('phase machine: skip jumps straight to fade from any phase', () => {
   }
 });
 
-test('phase machine: scan percent goes 0 to 100 monotonically', () => {
+test('phase machine: scan percent goes 0 to 100 monotonically and stays at 100', () => {
   const m = new IntroPhaseMachine();
   m.openGift();
   m.update(PHASE_DURATIONS[PHASES.OPENING] + 0.01);
@@ -99,12 +155,16 @@ test('phase machine: scan percent goes 0 to 100 monotonically', () => {
   assert.equal(m.scanPercent(), 0);
   let prev = 0;
   for (let i = 0; i < 10; i++) {
-    m.update(PHASE_DURATIONS[PHASES.SCAN] / 10);
+    m.update(0.5);
     const p = m.scanPercent();
     assert.ok(p >= prev && p <= 100, `percent ${p}`);
     prev = p;
   }
   assert.equal(m.scanPercent(), 100);
+  // 涨满后继续等，仍停在 100%，阶段也不跳走
+  m.update(100);
+  assert.equal(m.scanPercent(), 100);
+  assert.equal(m.phase, PHASES.SCAN);
 });
 
 test('scanPercentAt helper: eased 0..100', () => {

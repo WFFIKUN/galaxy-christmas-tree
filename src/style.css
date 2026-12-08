@@ -1395,6 +1395,37 @@ body.gesture-active .toolbar-restore {
   0%, 100% { box-shadow: 0 0 0 0 rgba(248, 212, 123, 0.35); }
   50% { box-shadow: 0 0 0 12px rgba(248, 212, 123, 0); }
 }
+.bf-drag-hint {
+  margin-top: 10px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: rgba(246, 232, 200, 0.65);
+}
+.bf-next-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: calc(7vh + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 3;
+  text-align: center;
+}
+.bf-next {
+  pointer-events: auto;
+  padding: 13px 26px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 212, 123, 0.8);
+  background: linear-gradient(135deg, rgba(120, 70, 180, 0.55), rgba(20, 90, 140, 0.55));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #ffe9b8;
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  animation: bfHintPulse 2.2s ease-in-out infinite;
+}
+.bf-next:hover {
+  background: linear-gradient(135deg, rgba(140, 85, 200, 0.65), rgba(30, 110, 170, 0.65));
+}
 .bf-flash {
   position: absolute;
   inset: 0;
