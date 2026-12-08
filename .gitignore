@@ -6,3 +6,6 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# 用户提供的背景音乐 mp3：体积大，本地验证用，正式推送前由用户自行通过 GitHub 网页上传
+public/music/*.mp3
