@@ -48,6 +48,17 @@ export class PhotoWall {
     this.sharedFrameTex = this._createLuminousRingTexture();
     this.sharedRimGeom = new THREE.CylinderGeometry(0.505, 0.505, 0.038, 64, 1, true);
     this.sharedRimGeom.rotateX(Math.PI / 2);
+    // 树形态下的空中飘动相框（长方形金边）：与圆形徽章共用同一张照片纹理。
+    this.sharedFloatBackGeom = new THREE.PlaneGeometry(1.34, 1.14);
+    this.sharedFloatPhotoGeom = new THREE.PlaneGeometry(1.16, 0.96);
+    {
+      // 方形照片以 cover 方式填满长方形相框：横向裁掉两侧
+      const uv = this.sharedFloatPhotoGeom.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) {
+        uv.setX(i, 0.086 + uv.getX(i) * 0.828);
+      }
+    }
+    this.sharedFloatGoldTex = this._createGoldFrameTexture();
     this._sortList = [];
     this._layoutList = [];
   }
@@ -74,6 +85,31 @@ export class PhotoWall {
     for (const item of this.items) {
       item.frameMat.color.copy(ringTint);
     }
+  }
+
+  _createGoldFrameTexture() {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d', { colorSpace: 'srgb' }) || c.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#f8dfaf');
+    grad.addColorStop(0.35, '#c99a4b');
+    grad.addColorStop(0.55, '#8f642f');
+    grad.addColorStop(0.8, '#ebc587');
+    grad.addColorStop(1, '#a27035');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(255, 238, 196, 0.85)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(4, 4, size - 8, size - 8);
+    const frameTex = new THREE.CanvasTexture(c);
+    frameTex.colorSpace = THREE.SRGBColorSpace;
+    frameTex.generateMipmaps = true;
+    frameTex.minFilter = THREE.LinearMipmapLinearFilter;
+    frameTex.magFilter = THREE.LinearFilter;
+    return frameTex;
   }
 
   _createLuminousRingTexture() {
@@ -233,6 +269,32 @@ export class PhotoWall {
     cardGroup.add(coin);
     this.group.add(cardGroup);
 
+    // 树形态下的空中飘动相框：长方形金边 + 同一张照片
+    const floatBackMat = new THREE.MeshBasicMaterial({
+      map: this.sharedFloatGoldTex,
+      transparent: true,
+      opacity: 0,
+      toneMapped: false,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+    });
+    const floatBack = new THREE.Mesh(this.sharedFloatBackGeom, floatBackMat);
+    const floatPhotoMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0,
+      toneMapped: false,
+      depthWrite: false,
+      depthTest: true,
+    });
+    const floatPhoto = new THREE.Mesh(this.sharedFloatPhotoGeom, floatPhotoMat);
+    floatPhoto.position.z = 0.012;
+    const frameGroup = new THREE.Group();
+    frameGroup.add(floatBack, floatPhoto);
+    frameGroup.visible = false;
+    this.group.add(frameGroup);
+
     const seed = (this.items.length * 1.618 + 0.37) % 1;
     this.items.push({
       id,
@@ -249,6 +311,14 @@ export class PhotoWall {
       photoMat,
       frameMat,
       tex,
+      frameGroup,
+      floatBack,
+      floatBackMat,
+      floatPhoto,
+      floatPhotoMat,
+      floatAnchor: new THREE.Vector3(),
+      hasFrame: false,
+      frameOpacity: 0,
       treeBase: new THREE.Vector3(),
       scatterBase: new THREE.Vector3(),
       targetPos: new THREE.Vector3(),
@@ -284,10 +354,13 @@ export class PhotoWall {
 
   _disposeItem(item) {
     this.group.remove(item.cardGroup);
+    this.group.remove(item.frameGroup);
     item.tex.dispose();
     item.photoMat.dispose();
     item.frameMat.dispose();
     item.metal.dispose();
+    item.floatBackMat.dispose();
+    item.floatPhotoMat.dispose();
   }
 
   _relayout() {
@@ -308,7 +381,32 @@ export class PhotoWall {
       const sr = 6.8 + (i % 3) * 1.5;
       const sy = 2.2 + ((i * 0.618) % 1) * 5.0;
       item.scatterBase.set(sr * Math.cos(sa), sy, sr * Math.sin(sa));
+
+      // 树形态空中飘框布局：只取前 6 张，围着树周围错落漂浮
+      item.hasFrame = i < 6;
+      const fa = (i / Math.max(1, Math.min(total, 6))) * Math.PI * 2 + 0.9;
+      const fr = 5.6 + (i % 3) * 0.9;
+      const fy = 2.8 + ((i * 0.37) % 1) * 4.4;
+      item.floatAnchor.set(fr * Math.cos(fa), fy, fr * Math.sin(fa));
     }
+  }
+
+  // 命中树形态下的空中飘框（长方形相框），返回照片 id，未命中返回 null。
+  pickFrameAtScreenPoint(camera, ndcX, ndcY) {
+    if (!this.shouldRender() || Math.abs(ndcX) > 1 || Math.abs(ndcY) > 1) return null;
+    camera.updateMatrixWorld();
+    this._raycaster.setFromCamera(this._pointer.set(ndcX, ndcY), camera);
+    let bestId = null;
+    let nearest = Infinity;
+    for (const item of this.items) {
+      if (!item.hasFrame || !item.frameGroup.visible || item.frameOpacity < 0.5) continue;
+      const hits = this._raycaster.intersectObject(item.floatPhoto, false);
+      if (hits.length > 0 && hits[0].distance < nearest) {
+        nearest = hits[0].distance;
+        bestId = item.id;
+      }
+    }
+    return bestId;
   }
 
   pickNearestToScreenPoint(camera, ndcX = 0, ndcY = 0, excludeId = null, maxDist = Infinity) {
@@ -537,6 +635,33 @@ export class PhotoWall {
       }
     }
 
+    // 树形态下的空中飘动相框：长方形金边，缓慢上下浮动 + 轻微摇摆；
+    // 星云/聚焦模式下淡出，由圆形徽章接管。
+    const frameTarget = mode === 'TREE' ? introReveal : 0;
+    for (const item of this.items) {
+      if (!item.hasFrame) {
+        item.frameGroup.visible = false;
+        continue;
+      }
+      item.frameOpacity += (frameTarget - item.frameOpacity) * (1 - Math.exp(-dt * 6));
+      if (frameTarget === 0 && item.frameOpacity < 0.004) item.frameOpacity = 0;
+      const showFrame = item.frameOpacity > 0.004;
+      item.frameGroup.visible = showFrame;
+      if (!showFrame) continue;
+      const bob = Math.sin(elapsed * 0.5 + item.phase) * 0.28;
+      const drift = Math.sin(elapsed * 0.23 + item.phase * 1.7) * 0.18;
+      this._targetPos.set(item.floatAnchor.x + drift, item.floatAnchor.y + bob, item.floatAnchor.z);
+      this._lookDummy.position.copy(this._targetPos);
+      this._lookDummy.lookAt(camera.position);
+      this._lookDummy.rotateZ(0.06 * Math.sin(elapsed * 0.4 + item.phase));
+      const fSpeed = 1 - Math.exp(-dt * 4);
+      item.frameGroup.position.lerp(this._targetPos, fSpeed);
+      item.frameGroup.quaternion.slerp(this._lookDummy.quaternion, fSpeed);
+      item.floatBackMat.opacity = item.frameOpacity;
+      item.floatPhotoMat.opacity = item.frameOpacity;
+      maxOpacity = Math.max(maxOpacity, item.frameOpacity);
+    }
+
     // 按相机深度由远到近叠放，聚焦照片始终在最上层。
     if (this._sortList.length > 0) {
       this._sortList.sort((a, b) => b.sortDepth - a.sortDepth);
@@ -561,5 +686,8 @@ export class PhotoWall {
     this.sharedFrameGeom.dispose();
     this.sharedFrameTex.dispose();
     this.sharedRimGeom.dispose();
+    this.sharedFloatBackGeom.dispose();
+    this.sharedFloatPhotoGeom.dispose();
+    this.sharedFloatGoldTex.dispose();
   }
 }

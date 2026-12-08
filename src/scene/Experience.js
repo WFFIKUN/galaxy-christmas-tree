@@ -6,6 +6,9 @@ import { SparkBurst } from './SparkBurst.js';
 import { ShootingStar } from './ShootingStar.js';
 import { PhotoWall } from './PhotoWall.js';
 import { PhotoFireworks } from './PhotoFireworks.js';
+import { GiftBoxes } from './GiftBoxes.js';
+import { AuroraBackdrop } from './AuroraBackdrop.js';
+import { TreeOrnaments } from './TreeOrnaments.js';
 import { canvasPoint, isLandscapeRotated } from '../ui/MobileLandscape.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -225,6 +228,13 @@ export class Experience {
     this.scene.add(...this.shootingStars.map((star) => star.mesh));
     this.photoScene.add(this.treeParticles.starDepthPoints);
     this.photoScene.add(this.photoWall.group);
+    // 实体礼物盒 + 极光雪山背景 + 树体彩球灯带
+    this.giftBoxes = new GiftBoxes();
+    this.auroraBackdrop = new AuroraBackdrop();
+    this.treeOrnaments = new TreeOrnaments();
+    this.scene.add(this.auroraBackdrop.group);
+    this.scene.add(this.giftBoxes.group);
+    this.scene.add(this.treeOrnaments.group);
   }
 
   _initPostprocessing() {
@@ -406,6 +416,10 @@ export class Experience {
     const ornamentScatter = Math.max(this.scatterFactor, clamp(countdown / 0.65, 0, 1) * (1 - restore));
     this.treeParticles.update(dt, this.elapsed, pixelScale, this.scatterFactor, this.introProgress, countdown, restore);
     this.ribbonMesh.update(this.elapsed, ornamentScatter, this.lerpState.ribbonColor, this.introProgress);
+    // 实体装饰随树形/星云淡入淡出（不跟粒子一起飞）
+    this.giftBoxes.update(this.scatterFactor);
+    this.treeOrnaments.update(this.scatterFactor, this.introProgress);
+    this.auroraBackdrop.update(this.elapsed);
   }
 
   resolvePhotoAtNDC(ndcX, ndcY, padding = 0) {
@@ -805,6 +819,9 @@ export class Experience {
     const hideTree = drawPhotoFireworks && this.photoFireworks.hasPhotos && !this.fireworkCountdown;
     this.treeParticles.setTreeVisible(!hideTree);
     this.ribbonMesh.mesh.visible = !hideTree;
+    // 照片烟花期间实体装饰也随树一起隐藏（局部拼装的测试对象可能没有这两个字段）
+    if (this.giftBoxes) this.giftBoxes.group.visible = !hideTree && this.giftBoxes.opacity > 0.01;
+    if (this.treeOrnaments) this.treeOrnaments.group.visible = !hideTree && this.treeOrnaments.opacity > 0.01;
 
     // 1. 场景主渲染 -> mainTarget
     this.renderer.setRenderTarget(this.mainTarget);
@@ -915,7 +932,18 @@ export class Experience {
       if (this.dragging.size === 1 && meta && !meta.moved && performance.now() - meta.t < 320) {
         if (e.type === 'pointerup') this.onCanvasTap();
         let handled = false;
+        // 树形态下点空中飘框可聚焦放大（复用 focusPhoto）
         if (
+          this.mode === 'TREE' &&
+          this.photoWall.shouldRender() &&
+          this.introProgress >= 0.72
+        ) {
+          this._setPointerNDC(e.clientX, e.clientY);
+          const frameId = this.photoWall.pickFrameAtScreenPoint(this.camera, this._ndc.x, this._ndc.y);
+          if (frameId) handled = this.focusPhoto(frameId);
+        }
+        if (
+          !handled &&
           this.photoWall.shouldRender() &&
           (this.mode === 'SCATTER' || this.mode === 'FOCUS') &&
           this.introProgress >= 0.72
@@ -1057,6 +1085,9 @@ export class Experience {
     this.quadMesh.geometry.dispose();
     this.treeParticles.dispose();
     this.ribbonMesh.dispose();
+    this.giftBoxes.dispose();
+    this.auroraBackdrop.dispose();
+    this.treeOrnaments.dispose();
     this.sparkBurst.dispose();
     for (const star of this.shootingStars) star.dispose();
     this.photoWall.dispose();
