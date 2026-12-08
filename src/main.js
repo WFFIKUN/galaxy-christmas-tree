@@ -6,6 +6,7 @@ import { setupMobileLandscape } from './ui/MobileLandscape.js';
 import { PhotoStore } from './storage/PhotoStore.js';
 import { AudioStore } from './storage/AudioStore.js';
 import { readTreeShare, treeShareUrl } from './storage/TreeShare.js';
+import { ButterflyIntro } from './scene/ButterflyIntro.js';
 
 const canvas = document.getElementById('scene');
 const errorOverlay = document.getElementById('webgl-error');
@@ -131,6 +132,22 @@ async function start() {
     mode: experience.mode,
     theme: experience.targetTheme.name,
   });
+
+  // 蝴蝶开场：分享只读链接直接进树；正常打开先播蝴蝶开场，
+  // 开场结束（或跳过）时再开始圣诞树的螺旋生长动画。
+  if (!sharedTree) {
+    try {
+      experience.holdTreeIntro();
+      const intro = new ButterflyIntro({
+        reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        onFinish: () => experience.beginTreeIntro(),
+      });
+      intro.start();
+    } catch (err) {
+      console.warn('Butterfly intro unavailable, starting tree directly:', err);
+      experience.beginTreeIntro();
+    }
+  }
 }
 
 // 背景音乐由设置面板里的「音乐设置」管理（见 Controls.js），
