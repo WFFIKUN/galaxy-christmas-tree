@@ -132,6 +132,8 @@ export class Experience {
     this.introStarBurstDone = false;
     this.introUiRevealed = false;
     this.introCompleted = false;
+    // 信件开场期间hold住树开场（粒子螺旋生长），等信纸粒子化时再放开。
+    this.introHeld = Boolean(options.holdIntro);
 
     const baseDist = this._defaultDistance();
     this.yaw = -Math.PI * 0.85;
@@ -511,6 +513,7 @@ export class Experience {
     this.introStarBurstDone = false;
     this.introUiRevealed = false;
     this.introCompleted = false;
+    this.introHeld = false;
     const baseDist = this._defaultDistance();
     this.yaw = -Math.PI * 0.85;
     this.pitch = 0.20;
@@ -519,6 +522,15 @@ export class Experience {
     this.targetPitch = 0.36;
     this.targetDistance = baseDist;
     this.onIntroStart();
+  }
+
+  // 信件开场用：hold住树开场 / 放开树开场（信纸粒子化时调用）。
+  holdIntro(value = true) {
+    this.introHeld = Boolean(value);
+  }
+
+  releaseIntro() {
+    this.introHeld = false;
   }
 
   triggerSparkAtClient(clientX, clientY) {
@@ -985,8 +997,8 @@ export class Experience {
       this.elapsed += dt;
       if (this.elapsed >= this.photoReleaseAt) this.exitFocus();
 
-      // 开场生长动画推进
-      if (this.introProgress < 1) {
+      // 开场生长动画推进（信件开场hold住时不推进）
+      if (this.introProgress < 1 && !this.introHeld) {
         this.introElapsed += dt;
         this.introProgress = Math.min(1, this.introElapsed / this.introDuration);
 
@@ -1090,3 +1102,4 @@ export class Experience {
     this.renderer.dispose();
   }
 }
+
