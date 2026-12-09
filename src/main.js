@@ -2,6 +2,7 @@ import './style.css';
 import { Experience } from './scene/Experience.js';
 import { HandController } from './interaction/HandController.js';
 import { Controls } from './ui/Controls.js';
+import { LetterIntro } from './ui/LetterIntro.js';
 import { setupMobileLandscape } from './ui/MobileLandscape.js';
 import { PhotoStore } from './storage/PhotoStore.js';
 import { AudioStore } from './storage/AudioStore.js';
@@ -66,6 +67,9 @@ async function start() {
   const audioStore = sharedTree ? null : new AudioStore();
 
   const experience = new Experience(canvas, {
+    // 信件开场期间先hold住树开场，等信纸粒子化时再放开，
+    // 让树在信件下方同步螺旋生长、平滑衔接。
+    holdIntro: true,
     onStatus: (info) => controls?.updateStatus(info),
     onError: (msg) => showFatalError(msg),
     onIntroStart: () => {
@@ -88,6 +92,19 @@ async function start() {
     },
     playFireworksWithoutPhotos: (complete) => controls.playFireworksWithoutPhotos(complete),
   });
+
+  // 圣诞信件开场（信封 → 信纸 → 粒子化 → 树开场）。
+  // 初始化失败也不阻塞圣诞树：直接放开树开场。
+  let letterIntro = null;
+  try {
+    letterIntro = new LetterIntro({
+      container: document.getElementById('letter-intro'),
+      experience,
+    });
+  } catch (err) {
+    console.error(err);
+    letterIntro = null;
+  }
 
   const handController = new HandController({
     video: document.getElementById('webcam-video'),
@@ -118,7 +135,7 @@ async function start() {
     },
   });
 
-  controls = new Controls({ experience, handController, photoStore, audioStore, sharedTree, onOpeningPlaybackChange: syncPlayback });
+  controls = new Controls({ experience, handController, photoStore, audioStore, sharedTree, onOpeningPlaybackChange: syncPlayback, onReplayLetter: () => letterIntro?.replay() });
   landscape = setupMobileLandscape(
     document.getElementById('btn-landscape'),
     document.getElementById('btn-toolbar-landscape'),
@@ -131,6 +148,10 @@ async function start() {
     mode: experience.mode,
     theme: experience.targetTheme.name,
   });
+
+  // 信件开场就绪后展示信封；信件模块不可用时直接放开树开场。
+  if (letterIntro && !letterIntro.disabled) letterIntro.show();
+  else experience.releaseIntro();
 }
 
 // 背景音乐由设置面板里的「音乐设置」管理（见 Controls.js），
@@ -139,3 +160,4 @@ start().catch((err) => {
   console.error(err);
   showFatalError(err?.message || '初始化 WebGL 渲染环境失败，请检查浏览器硬件加速设置。');
 });
+
