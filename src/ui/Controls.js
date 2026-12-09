@@ -28,7 +28,7 @@ const DEFAULT_BLESSING = {
 };
 
 export class Controls {
-  constructor({ experience, handController, photoStore, audioStore, sharedTree, onOpeningPlaybackChange }) {
+  constructor({ experience, handController, photoStore, audioStore, sharedTree, onOpeningPlaybackChange, onReplayLetter }) {
     this.experience = experience;
     this.handController = handController;
     this.photoStore = photoStore;
@@ -36,6 +36,7 @@ export class Controls {
     this.shared = Boolean(sharedTree);
     this.openingPlaying = false;
     this.onOpeningPlaybackChange = onOpeningPlaybackChange;
+    this.onReplayLetter = onReplayLetter || null;
 
     // 背景音乐：纯播放引擎（无左下角 UI），由设置面板里的「音乐设置」管理
     this.musicItems = [];
@@ -55,6 +56,7 @@ export class Controls {
     this.btnPhotos = document.getElementById('btn-photos');
     this.photoBadge = document.getElementById('photo-badge');
     this.btnBlessing = document.getElementById('btn-blessing');
+    this.btnLetter = document.getElementById('btn-letter');
     this.btnReset = document.getElementById('btn-reset');
     this.btnFull = document.getElementById('btn-full');
     this.btnToolbarHide = document.getElementById('btn-toolbar-hide');
@@ -935,6 +937,10 @@ export class Controls {
       this.syncModeUI();
     });
 
+    this.btnLetter?.addEventListener('click', () => {
+      this.onReplayLetter?.();
+    });
+
     this.btnMode.addEventListener('click', () => {
       const nextMode = this.experience.mode === 'TREE' ? 'SCATTER' : 'TREE';
       this.experience.setMode(nextMode);
@@ -1199,3 +1205,4 @@ export class Controls {
     });
   }
 }
+
